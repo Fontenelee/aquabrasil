@@ -18,6 +18,7 @@ async function readLibrary(){
 }
 const online=location.protocol==='https:'
 const paths={
+ download:'M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
  share:'M9 11L16 6M9 13L16 18M3 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0M15 5a3 3 0 1 0 6 0a3 3 0 1 0-6 0M15 19a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
  clip:'M3 4H21V20H3ZM3 9H21M6 4L9 9M12 4L15 9M10 12L15 14.5L10 17Z',
  menu:'M3 5h18M3 12h14M3 19h18',x:'M5 5l14 14M19 5L5 19',
@@ -45,7 +46,7 @@ const link=(route,label,i='',cls='link')=>`<a class="${cls}" href="#${route}">${
 const options=(list,sel)=>list.map(x=>`<option ${x===sel?'selected':''}>${esc(x)}</option>`).join('')
 const stamp=n=>new Date(n).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})
 const pattern='<svg class="pattern" viewBox="0 0 154 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M0 10H22L30 4L38 10L30 16L22 10M38 10H48L57 2L66 10L57 18L48 10M66 10L77 1L88 10L77 19ZM88 10L97 2L106 10L97 18ZM106 10H116L124 4L132 10L124 16L116 10M132 10H154"/><path fill="currentColor" d="M73 10L77 7L81 10L77 13Z"/></svg>'
-const mark='<img class="mark" src="./marca.svg" alt="Aqua-Brasil">',mascot='<img class="mascot" src="./icone.png" alt="">'
+const mark='<img class="mark" width="1000" height="206" src="./marca.svg" alt="Aqua-Brasil">',mascot='<img class="mascot" width="1254" height="1254" fetchpriority="high" src="./icone.png?v=original" alt="">'
 const levels=['Iniciante','Intermediário','Avançado','Profissional']
 const topics=['Geral','Água doce','Marinho','Plantados','Jumbo'],sections=[
  ['inicio','Início','home'],['concursos','Concursos','trophy'],['comunidade','Comunidade','users'],['cursos','Cursos','book'],['especies','Espécies','fish'],['comparar','Compatibilidade','swap'],['chat','Conversas','chat'],['aquarios','Meus aquários','tank'],['salvos','Salvos','heart'],['perfil','Meu perfil','person']]
@@ -102,7 +103,9 @@ function login(){
  ${signup?'<label>Experiência<select name="level">'+options(levels)+'</select></label>':''}
  <button class="primary">${signup?'Criar conta':'Entrar'}${ic('arrow')}</button></form>
  <div class="switch">${signup?'Já tem conta?':'Primeira vez aqui?'} ${btn('signup',signup?'Entrar':'Criar conta','','link')}</div>
- ${online&&!signup?'<a class="ownerlink" href="https://aqua-brasil.gradskycompany.chatgpt.site/signin-with-chatgpt?return_to=%2F%3Fgestao%3D1" target="_top">Acesso do administrador</a>':''}</section></main>`
+ <div class="authlinks">
+ ${!signup&&!navigator.userAgent.includes('AquaBrasilAndroid/')?'<a class="downloadApk" href="https://github.com/Fontenelee/aquabrasil/releases/download/v2.1.0/Aqua-Brasil-Android.apk">'+ic('download')+'Baixar para Android</a>':''}
+ ${online&&!signup?'<a class="ownerlink" href="https://aqua-brasil.gradskycompany.chatgpt.site/signin-with-chatgpt?return_to=%2F%3Fgestao%3D1" target="_top">Acesso do administrador</a>':''}</div></section></main>`
 }
 const heading=(title,extra='')=>`<div class="heading"><h1>${title}</h1>${extra}</div>`
 const empty=(title,txt,action='')=>`<section class="pane empty"><h2>${title}</h2><p>${txt}</p>${action}</section>`
@@ -241,8 +244,12 @@ async function upload(file){
  const bitmap=await createImageBitmap(file),c=document.createElement('canvas')
  const scale=Math.min(1,1440/Math.max(bitmap.width,bitmap.height))
  c.width=Math.max(1,Math.round(bitmap.width*scale));c.height=Math.max(1,Math.round(bitmap.height*scale))
- c.getContext('2d').drawImage(bitmap,0,0,c.width,c.height);bitmap.close()
- return c.toDataURL('image/jpeg',.84)
+ const ctx=c.getContext('2d');ctx.imageSmoothingQuality='high';ctx.drawImage(bitmap,0,0,c.width,c.height);bitmap.close()
+ for(const quality of [.96,.92,.88,.84,.78,.7]){
+  const url=c.toDataURL('image/jpeg',quality)
+  if(url.length<2260000)return url
+ }
+ throw Error('Escolha uma foto menor para o concurso.')
 }
 
 const contactLinks=(search='')=>contacts.filter(u=>normalize(u.name+' '+u.handle).includes(normalize(search))).map(u=>link('chat/dm/'+u.id,profileLabel(u)+(u.unread?'<strong>'+u.unread+'</strong>':''),'','contact '+(u.id===thread?.peer?'active':''))).join('')||'<p class="small">Nenhum outro aquarista encontrado.</p>'
@@ -603,10 +610,13 @@ async function pick(input){
    }else{
     if(file.size>14*1024**2)throw Error('Escolha uma foto de até 14 MB.')
     const bitmap=await createImageBitmap(file),c=document.createElement('canvas')
-    const scale=Math.min(1,(k==='avatar'?640:2048)/Math.max(bitmap.width,bitmap.height))
+    const scale=Math.min(1,(k==='avatar'?1254:2560)/Math.max(bitmap.width,bitmap.height))
     c.width=Math.max(1,Math.round(bitmap.width*scale));c.height=Math.max(1,Math.round(bitmap.height*scale))
-    c.getContext('2d').drawImage(bitmap,0,0,c.width,c.height);bitmap.close()
-    data=await new Promise(resolve=>c.toBlob(resolve,'image/jpeg',.9))
+    const ctx=c.getContext('2d');ctx.imageSmoothingQuality='high';ctx.drawImage(bitmap,0,0,c.width,c.height);bitmap.close()
+    const encode=format=>new Promise(resolve=>c.toBlob(resolve,format,.96))
+    data=await encode(file.type)
+    if(data?.size>14*1024**2)data=await encode('image/webp')
+    if(data?.size>14*1024**2)throw Error('A foto preparada supera 14 MB. Escolha uma imagem menor.')
     if(!data)throw Error('Erro ao preparar a imagem.')
    }
    if(staged.get(k)!==s)return

@@ -1,8 +1,8 @@
 :root{color-scheme:dark;--mint:#92f3e3;--paper:#f6fffe;--ink:#03282d;--dim:#c2d9d9;--glass:#092f38ad;--hair:#d3ffff33;--blur:12px;--pad:clamp(20px,2.3vw,32px);--radius:28px;--fx:inset 0 1px 1px #e4ffff68,inset 1px 0 1px #fff3,inset -1px -2px 4px #a9eff42b,0 14px 38px -12px #00151d94;scrollbar-color:#53918d #02262e}
 *{box-sizing:border-box}
 body{margin:0;background:#03282d;color:var(--paper);font:16px/1.52 'Segoe UI',system-ui,sans-serif;min-height:100svh;overflow-wrap:anywhere}
-body:before{content:"";position:fixed;inset:0;background:linear-gradient(135deg,#031e28ad,#001c2770 60%,#001d24ad),url(./agua.webp) center/cover;z-index:-1}
-body:has(.auth):before{background:linear-gradient(90deg,#001e27a6,#00162414),url(./agua.webp) center/cover}
+body:before{content:"";position:fixed;inset:0;background:linear-gradient(135deg,#031e28ad,#001c2770 60%,#001d24ad),url(./agua.png?v=original) center/cover;z-index:-1}
+body:has(.auth):before{background:linear-gradient(90deg,#001e27a6,#00162414),url(./agua.png?v=original) center/cover}
 body:has(dialog[open]){overflow:hidden}
 h1,h2,h3,p{margin:0}
 h1,h2,h3{line-height:1.16;letter-spacing:-.033em;text-wrap:balance}
@@ -48,8 +48,8 @@ option{background:var(--ink)}
 .round:hover,.ghost:hover,.tab:hover,.room:hover,.contact:hover,.top nav a:hover{background-color:#cdfff71e}
 .primary:hover,.course:hover,.banner:hover,.tile:hover{filter:brightness(1.1)}
 .primary:active,.ghost:active,.round:active{scale:.97}
-.mascot{width:42px;aspect-ratio:1;object-fit:contain}
-.mark{width:165px;filter:drop-shadow(0 3px 4px #001b2466)}
+.mascot{height:auto;width:42px;aspect-ratio:1;object-fit:contain}
+.mark{height:auto;aspect-ratio:1000/206;width:165px;filter:drop-shadow(0 3px 4px #001b2466)}
 .auth{min-height:100svh;width:min(1100px,90%);margin:auto;display:grid;grid-template-columns:1.25fr 1fr;gap:8%;align-items:center;padding:50px 0}
 .identity{display:flex;flex-direction:column;align-items:center;text-align:center;gap:24px}
 .identity .mascot{width:clamp(154px,24vh,240px);filter:drop-shadow(0 14px 24px #001822b3)}
@@ -81,8 +81,8 @@ header{background:linear-gradient(#00182096,transparent)}
 .heading .primary,.heading .ghost{flex:none}
 .hero{isolation:isolate;position:relative;overflow:hidden;border-radius:36px;min-height:clamp(340px,31vw,410px);background:linear-gradient(105deg,#09383d,#00252d);display:flex;align-items:center;padding:4.6%;box-shadow:var(--fx)}
 .hero-image,.hero:after,.banner:before{position:absolute;inset:0;z-index:-1;content:""}
-.hero-image{left:40%;background:url(./tanque.webp) center 21%/cover;mask-image:linear-gradient(90deg,transparent,#000 14%)}
-.hero:after{background:linear-gradient(90deg,#001f2f8c,#05262c33 38%,transparent 63%),url(./agua.webp) left 58%/cover;mask-image:linear-gradient(90deg,black 8%,transparent 52%)}
+.hero-image{left:40%;background:url(./tanque.png?v=original) center 21%/cover;mask-image:linear-gradient(90deg,transparent,#000 14%)}
+.hero:after{background:linear-gradient(90deg,#001f2f8c,#05262c33 38%,transparent 63%),url(./agua.png?v=original) left 58%/cover;mask-image:linear-gradient(90deg,black 8%,transparent 52%)}
 .hero h1{font-size:clamp(60px,6.3vw,90px);letter-spacing:-.04em}
 .hero p{margin:0 0 16px;font-size:1.25rem}
 .hero .facts{color:#e2fbf9;font-weight:500;gap:9px;font-size:.94rem}
@@ -90,7 +90,7 @@ header{background:linear-gradient(#00182096,transparent)}
 .hero .primary{margin-top:28px;gap:24px}
 .fav{position:absolute;top:20px;right:20px;background-color:#04283080;z-index:1}
 .liked .ic{color:#ff5c50;fill:#ef392d}
-.banner,.wide,.courseArt{background-image:url(./paisagens.webp);background-size:cover;background-repeat:no-repeat}
+.banner,.wide,.courseArt{background-image:url(./paisagens.png?v=original);background-size:cover;background-repeat:no-repeat}
 .rio{background-position:center bottom}
 .mata{background-position:center top}
 .reef{background-position:center center}
@@ -112,8 +112,8 @@ header{background:linear-gradient(#00182096,transparent)}
 .species,.course{padding:0;position:relative;overflow:hidden}
 .tile,.course{display:block}
 .portrait{width:100%;aspect-ratio:1.1;background-size:cover;background-position:center 20%}
-.oscar{background-image:url(./tanque.webp)}
-.gridPic,.cardume,.disco{background-image:url(./peixes.webp);background-position:var(--x) var(--y);background-size:305% auto}
+.oscar{background-image:url(./tanque.png?v=original)}
+.gridPic,.courseArt.cardume,.courseArt.disco{background-image:url(./peixes.png?v=original);background-position:var(--x) var(--y);background-size:305% auto}
 .caption{padding:20px 23px 24px}
 .caption h3{font-size:1.36rem;margin:8px 0}
 .caption p{margin:.45em 0 0}
@@ -130,9 +130,9 @@ header{background:linear-gradient(#00182096,transparent)}
 .courseArt,.wide{aspect-ratio:2.45}
 .courseArt{border-radius:24px 24px 0 0}
 .wide{border-radius:20px;aspect-ratio:4.65;margin-bottom:28px}
-.cardume{background-position:right 91%}
-.disco{background-position:50% 47%}
-.agua{background-image:url(./agua.webp);background-position:top right}
+.courseArt.cardume{background-position:right 91%}
+.courseArt.disco{background-position:50% 46.3%}
+.agua{background-image:url(./agua.png?v=original);background-position:top right}
 .courseArt.mata,.courseArt.rio,.courseArt.reef{background-size:auto 305%}
 .course h3{min-height:2.3em}
 progress{height:7px;border:none;width:100%;display:block;margin:18px 0 8px;accent-color:var(--mint)}
@@ -219,7 +219,7 @@ dialog #notice{position:sticky;transform:none;max-width:100%;margin:12px auto 0;
 }
 @media(max-width:620px){
  :root{--pad:18px;--radius:23px}
- body{font-size:15px}.top,#view{width:92%}#view{padding-top:6px;padding-bottom:52px}.top,.actions{gap:9px}.top .mascot{display:none}.mark{width:142px}.avatar{width:39px;height:39px}.top .round{width:42px;height:42px}
+ body{font-size:16px}.top,#view{width:92%}#view{padding-top:6px;padding-bottom:52px}.top,.actions{gap:9px}.top .mascot{display:none}.mark{width:142px}.avatar{width:39px;height:39px}.top .round{width:42px;height:42px}
  .hero{min-height:0;height:clamp(455px,126vw,604px);padding:14px;align-items:end;border-radius:29px}
  .hero-image{inset:0;mask-image:none;background-position:center 22%}.hero:after{display:none}
  .heroText{padding:21px 20px;width:100%;border-radius:25px;background:linear-gradient(130deg,#c8ffff16,transparent),var(--glass);backdrop-filter:blur(var(--blur)) saturate(142%);box-shadow:var(--fx);border:1px solid #dffeff4f}
@@ -230,14 +230,14 @@ dialog #notice{position:sticky;transform:none;max-width:100%;margin:12px auto 0;
  .banner{padding:20px;align-items:flex-start;flex-direction:column;justify-content:flex-end;background-size:auto 310%;background-position:55% 0}
  .banner:before{background:linear-gradient(0deg,#001b24e6,#00202414)}
  .banner .round{position:absolute;right:15px;top:15px}.banner h2{font-size:1.8rem}.banner .row{font-size:.9rem}
- .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.species .fav{width:38px;height:38px;min-height:38px;top:7px;right:7px}.species .fav .ic{width:18px}
+ .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.species .fav{width:42px;height:42px;min-height:42px;top:7px;right:7px}.species .fav .ic{width:18px}
  .caption{padding:13px}.caption h3,.caption h3:first-child{font-size:1.06rem}.caption i,.caption p{font-size:.83rem}
- #courseGrid{grid-template-columns:1fr}.course{display:grid;grid-template-columns:32% 68%}.courseArt{height:100%;width:100%;aspect-ratio:auto;border-radius:0}.course h3{min-height:0}.course .caption{padding:18px}.courseArt.gridPic,.cardume,.disco{background-size:auto 305%}
+ #courseGrid{grid-template-columns:1fr}.course{display:grid;grid-template-columns:32% 68%}.courseArt{height:100%;width:100%;aspect-ratio:auto;border-radius:0}.course h3{min-height:0}.course .caption{padding:18px}.courseArt.cardume,.courseArt.disco{background-size:max(305%, 325px) auto}
  .filters{flex-wrap:wrap;gap:7px}.filters select{max-width:none;width:100%}.feedlayout .filters select{width:auto}
  .post .spread{flex-wrap:wrap;gap:7px}.post .spread>small{font-size:.7rem}.postbar{gap:12px}.postbar small{font-size:.73rem}
  .ghost,.primary{padding:11px 16px}.postbar .link{font-size:.88rem}.entries{gap:0}
  .log{gap:10px}.log span{width:100%}
- .wide{aspect-ratio:2.5;background-size:auto 305%}.reading p{font-size:1rem}.reading .cardume,.reading .disco{background-size:305% auto}
+ .wide{aspect-ratio:2.5;background-size:auto 305%}.reading p{font-size:1rem}
  .chat{height:calc(100dvh - 176px)}.chathead small{font-size:.8rem}
 }
 @media(max-width:366px){.mark{width:115px}.top,.actions{gap:6px}.heroText{padding:15px}.top .avatar{width:36px;height:36px}.hero .facts{font-size:.73rem}.authbox{padding:20px}.grid{grid-template-columns:1fr}.heading h1{font-size:1.64rem}}
@@ -254,14 +254,14 @@ dialog #notice{position:sticky;transform:none;max-width:100%;margin:12px auto 0;
 
 .tools{flex-wrap:wrap;margin:14px 0 22px}.tools>*{gap:7px}#explain h3{margin-top:22px}
 @media(max-width:480px){.tools{gap:6px}.tools .ghost{font-size:.84rem;padding:10px 11px}}
-@media(min-width:621px){.wide.rio,.wide.mata,.wide.reef{background-size:100% 309%}.wide.cardume,.wide.disco{background-size:305% auto}}
+@media(min-width:621px){.wide.rio,.wide.mata,.wide.reef{background-size:100% 309%}}
 
 
 /* Perfis, mídia e aulas */
-img.avatar{object-fit:cover}
+img.avatar{object-fit:cover;background:none;box-shadow:none}
 .profilepage{max-width:780px;margin:auto}
 .socialcol,.profilepage,#stream,.picker,.bubble,.chat,.conversation{min-width:0}
-.bio{background:linear-gradient(112deg,#02252ded,#052e37d1),url(./agua.webp) center 22%/cover;margin-bottom:20px}
+.bio{background:linear-gradient(112deg,#02252ded,#052e37d1),url(./agua.png?v=original) center 22%/cover;margin-bottom:20px}
 .bioTop,.counts,.seg,.toolbar,.storyrow,.storyicon,.pick,.feedsettings,.slideHead{display:flex;align-items:center}
 .bioTop{gap:20px}
 .bioTop .avatar{width:88px;height:88px;font-size:2.3rem}
@@ -376,5 +376,37 @@ input[type=checkbox]{accent-color:var(--mint);min-height:20px;width:20px;flex:no
 }
 
 
-.ownerlink{display:block;width:fit-content;margin:1rem auto 0;color:#c0dcdf;font-size:.875rem;text-decoration:underline;text-underline-offset:3px}
+
 #shareUrl{margin-bottom:1rem}
+
+.authlinks{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:0 16px}
+.authlinks:not(:empty){margin-top:12px;padding-top:10px;border-top:1px solid var(--hair)}
+.authlinks a{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:.875rem;min-height:44px}
+.downloadApk{color:var(--mint);font-weight:650}
+.ownerlink{color:#cfe6e7}
+.authlinks a:hover{text-decoration:underline}
+.authbox:has(.authlinks a){padding-bottom:clamp(16px,2.2vw,28px)}
+.identity .mascot,.brand .mascot{background:none}
+.gridPic{background-repeat:no-repeat}
+.wide.cardume,.wide.disco{background-image:url(./paisagens.png?v=original);background-size:auto 310%}
+.wide.cardume{background-position:center top}
+.wide.disco{background-position:center bottom}
+.wide.agua{background-size:cover}
+.attachments img,.previews img,.photoButton,.fullpic{background:transparent}
+@media(min-width:621px){
+ .wide.mata,.wide.reef,.wide.rio,.wide.cardume,.wide.disco{background-size:104% auto}
+ .authbox{min-width:0}
+}
+@media(max-width:620px){
+ .courseArt.disco,.courseArt.cardume{background-size:auto 330%}
+ .authlinks{gap:0 12px}
+ .authlinks:not(:empty){margin-top:5px;padding-top:7px}
+ .identity .mascot{max-height:116px}
+ .caption h3{line-height:1.27}
+}
+@media(max-width:400px){
+ .authlinks{flex-direction:column}
+ .authlinks a{min-height:40px}
+ .auth{gap:18px;padding-block:22px}
+ .authbox p{margin-bottom:1rem}
+}
