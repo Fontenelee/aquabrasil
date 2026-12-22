@@ -380,7 +380,7 @@ input[type=checkbox]{accent-color:var(--mint);min-height:20px;width:20px;flex:no
 #shareUrl{margin-bottom:1rem}
 
 .authlinks{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:0 16px}
-.authlinks:not(:empty){margin-top:12px;padding-top:10px;border-top:1px solid var(--hair)}
+.authlinks:has(a){margin-top:12px;padding-top:10px;border-top:1px solid var(--hair)}
 .authlinks a{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:.875rem;min-height:44px}
 .downloadApk{color:var(--mint);font-weight:650}
 .ownerlink{color:#cfe6e7}
@@ -400,7 +400,7 @@ input[type=checkbox]{accent-color:var(--mint);min-height:20px;width:20px;flex:no
 @media(max-width:620px){
  .courseArt.disco,.courseArt.cardume{background-size:auto 330%}
  .authlinks{gap:0 12px}
- .authlinks:not(:empty){margin-top:5px;padding-top:7px}
+ .authlinks:has(a){margin-top:5px;padding-top:7px}
  .identity .mascot{max-height:116px}
  .caption h3{line-height:1.27}
 }
