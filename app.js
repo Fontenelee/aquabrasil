@@ -211,7 +211,7 @@ function login(){
  <button class="primary">${signup?'Criar conta':'Entrar'}${ic('arrow')}</button></form>
  <div class="switch">${signup?'Já tem conta?':'Primeira vez aqui?'} ${btn('signup',signup?'Entrar':'Criar conta','','link')}</div>
  <div class="authlinks">
- ${!signup&&!navigator.userAgent.includes('AquaBrasilAndroid/')?'<a class="downloadApk" href="https://github.com/Fontenelee/aquabrasil/releases/download/v2.1.0/Aqua-Brasil-Android.apk">'+ic('download')+'Baixar para Android</a>':''}
+ ${!signup&&!navigator.userAgent.includes('AquaBrasilAndroid/')?'<a class="downloadApk" href="https://github.com/Fontenelee/aquabrasil/releases/latest/download/Aqua-Brasil-Android.apk">'+ic('download')+'Baixar para Android</a>':''}
  ${online&&!signup?'<a class="ownerlink" href="https://aqua-brasil.gradskycompany.chatgpt.site/signin-with-chatgpt?return_to=%2F%3Fgestao%3D1" target="_top">Acesso do administrador</a>':''}</div></section></main>`
 }
 const heading=(title,extra='')=>`<div class="heading"><h1>${title}</h1>${extra}</div>`
