@@ -4,13 +4,108 @@ const onlineURL='https://fontenelee.github.io/aquabrasil/'
 const pages=location.origin==='https://fontenelee.github.io'
 const backend=pages?'https://aqua-brasil.gradskycompany.chatgpt.site':''
 const homeURL=pages?'/aquabrasil/':'/'
-const sessionKey='aquabrasil.session'
 const fileTickets=new Map()
 const privateURL=path=>pages?backend+path+'?ticket='+(fileTickets.get(path)||''):path
-function sessionHeaders(){
- const key=pages&&sessionStorage.getItem(sessionKey)
- return key?{'X-Aqua-Session':key}:{}
+// A credencial privada fica no IndexedDB deste navegador. O acesso de rede é temporário.
+let pageToken='',resuming=null,accessVersion=0,leaving=false
+const toHex=buffer=>Array.from(new Uint8Array(buffer),byte=>byte.toString(16).padStart(2,'0')).join('')
+const deviceDB='aqua-brasil-login'
+function deviceStore(op,value){
+ return new Promise((resolve,reject)=>{
+  const open=indexedDB.open(deviceDB,1)
+  open.onupgradeneeded=()=>open.result.createObjectStore('keys')
+  open.onerror=()=>reject(open.error)
+  open.onsuccess=()=>{
+   const db=open.result
+   try{
+    const tx=db.transaction('keys',op==='read'?'readonly':'readwrite')
+    const store=tx.objectStore('keys')
+    const request=op==='save'?store.put(value,'current'):op==='delete'?store.delete('current'):store.get('current')
+    tx.oncomplete=()=>{db.close();resolve(request.result)}
+    tx.onabort=()=>{db.close();reject(tx.error)}
+   }catch(err){db.close();reject(err)}
+  }
+ })
 }
+function sessionHeaders(){
+ return pages&&pageToken?{'X-Aqua-Session':pageToken}:{}
+}
+function notifyTabs(){
+ try{localStorage.setItem('aquabrasil.authChanged',String(Date.now())+Math.random())}catch{}
+}
+async function rememberDevice(user){
+ try{
+  const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify'])
+  const publicKey=toHex(await crypto.subtle.exportKey('raw',pair.publicKey))
+  await deviceStore('save',{uid:user.id,privateKey:pair.privateKey,publicKey})
+  await requestAPI('remember',{publicKey})
+ }catch{
+  await deviceStore('delete').catch(()=>{})
+  toast('O acesso atual funciona, mas não foi possível salvar o login neste dispositivo.')
+ }
+}
+async function restoreDevice(){
+ if(resuming)return resuming
+ resuming=(async()=>{
+  const device=await deviceStore('read').catch(()=>null)
+  if(!device)return null
+  if(me?.user&&me.user.id!==device.uid){location.replace(homeURL);return null}
+  const {publicKey,privateKey}=device
+  const {nonce,revoked}=await requestAPI('challenge',{publicKey})
+  if(revoked){
+   if((await deviceStore('read'))?.publicKey===publicKey)await deviceStore('delete')
+   return null
+  }
+  const payload=new TextEncoder().encode('Aqua-Brasil/session/v1/'+nonce)
+  const signature=toHex(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},privateKey,payload))
+  const data=await requestAPI('resume',{publicKey,nonce,signature})
+  if(!data.user)return null
+  return data
+ })().finally(()=>{resuming=null})
+ return resuming
+}
+async function openAccount(){
+ const saved=await deviceStore('read').catch(()=>null)
+ if(pages){
+  // Migra as abas que ainda têm um login válido da versão anterior.
+  try{
+   if(!saved)pageToken=sessionStorage.getItem('aquabrasil.session')||''
+   sessionStorage.removeItem('aquabrasil.session')
+  }catch{}
+  if(saved)return (await restoreDevice())||{user:null}
+ }
+ const account=await requestAPI('me',{})
+ if(account.user){
+  if(!saved||saved.uid!==account.user.id)await rememberDevice(account.user)
+  return account
+ }
+ return saved?(await restoreDevice())||account:account
+}
+async function signIn(method,values){
+ const account=await requestAPI(method,values)
+ await rememberDevice(account.user)
+ notifyTabs()
+ return account
+}
+async function signOut(){
+ const admin=online&&!pages&&me?.admin
+ leaving=true
+ try{
+  if(resuming)await resuming
+  await api('logout')
+ }catch(error){
+  if(error.status!==401){leaving=false;throw Error('Não foi possível sair. Verifique a conexão e toque em Sair novamente.')}
+ }
+ clearInterval(timer)
+ accessVersion++
+ pageToken='';me=null;fileTickets.clear()
+ dialog.close()
+ app.replaceChildren()
+ await deviceStore('delete').catch(()=>{})
+ notifyTabs()
+ location.replace(admin?'/signout-with-chatgpt?return_to=%2F':homeURL)
+}
+
 let library
 async function readLibrary(){
  if(!library)library=pages?await api('library'):await import('/library.mjs')
@@ -77,21 +172,33 @@ dialog.onclose=()=>{
  dialog.innerHTML=''
 }
 dialog.onclick=e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}}
-async function api(path,data={}){
+async function requestAPI(path,data={}){
  const res=await fetch(backend+'/api/'+path,{credentials:pages?'omit':'same-origin',method:'POST',headers:{...sessionHeaders(),'Content-Type':'application/json'},body:JSON.stringify(data)})
  let obj=await res.json()
  if(pages){
   const key=res.headers.get('X-Aqua-Session')
-  if(key&&res.ok)sessionStorage.setItem(sessionKey,key)
-  if(res.status===401||path==='logout'){sessionStorage.removeItem(sessionKey);fileTickets.clear()}
+  if(key&&res.ok){pageToken=key;accessVersion++}
   if(res.ok){
    for(const [path,ticket] of Object.entries(obj.tickets||{}))fileTickets.set(path,ticket)
    obj=obj.data
   }
  }
- if(res.status===401){me=null;dialog.close();login()}
- if(!res.ok)throw new Error(obj.error)
+ if(!res.ok)throw Object.assign(new Error(obj.error),{status:res.status})
  return obj
+}
+async function api(path,data={}){
+ const version=accessVersion
+ try{return await requestAPI(path,data)}
+ catch(error){
+  if(error.status!==401||leaving&&path!=='logout')throw error
+  const account=version===accessVersion?await restoreDevice():me
+  if(account?.user)return requestAPI(path,data)
+  if(!leaving){
+   pageToken='';me=null;fileTickets.clear()
+   dialog.close();signup=false;login()
+  }
+  throw error
+ }
 }
 function login(){
  clearInterval(timer);renderId++;document.title='Aqua-Brasil · '+(signup?'Cadastro':'Entrar')
@@ -352,7 +459,13 @@ async function render(keep=false){
  }catch(err){if(n===renderId)v.innerHTML=empty('Não foi possível carregar',esc(err.message),btn('reload','Tentar novamente'))}
 }
 function go(hash){dialog.close();if(location.hash==='#'+hash)render();else location.hash=hash}
-window.addEventListener('storage',e=>{if(!pages&&e.key==='aquaSession')location.replace(homeURL)})
+window.addEventListener('storage',e=>{
+ if(e.key==='aquabrasil.authChanged'||e.key===null){
+  clearInterval(timer);app.replaceChildren();dialog.close()
+  location.replace(homeURL)
+ }
+})
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
 window.addEventListener('hashchange',()=>render().catch(e=>toast(e.message)))
 function confirmAct(act,msg){modal('<h2>'+msg+'</h2><div class="row">'+btn('close','Cancelar')+btn('confirm:'+act,'Confirmar','','primary')+'</div>')}
 async function interactions(el){
@@ -376,7 +489,7 @@ async function interactions(el){
   break}
  case 'ph':modal('<h2>Entender meu pH</h2><form id="phForm"><label>Tipo de água<select name="water">'+options(['Doce','Salgada','Salobra'])+'</select></label><label>pH medido<input type="number" name="ph" placeholder="Ex. 7,2" required min="0" max="14" step="0.01"></label><button class="primary">Interpretar leitura</button></form><div id="explain" role="status"></div>');break
  case 'close':dialog.close();break
- case 'logout':await api('logout');localStorage.aquaSession=Date.now();location.replace(online&&me.admin?'/signout-with-chatgpt?return_to=%2F':homeURL);break
+ case 'logout':await signOut();break
  case 'reload':await render(true);break
  case 'fav':{
   const on=!pref('fav',k);me=await api('save',{key:k,on})
@@ -522,7 +635,7 @@ document.addEventListener('submit',async e=>{
   if(form.getAttribute('id')==='finishLesson'){
    await api('finishLesson',{...b,key:part+'-'+sub});me=await api('me');await render(true);toast('Aula concluída e registro salvo.')
   }
-  if(form.getAttribute('id')==='account'){me=await api(signup?'signup':'login',b);localStorage.aquaSession=Date.now();history.replaceState(null,'','#inicio');await render()}
+  if(form.getAttribute('id')==='account'){me=await signIn(signup?'signup':'login',b);history.replaceState(null,'','#inicio');await render()}
   if(form.getAttribute('id')==='edit'){me=await api('profile',b);await render(true);toast('Perfil atualizado.')}
   if(form.getAttribute('id')==='tank'||form.getAttribute('id')==='reading'){await api(form.id,b);await render(true)}
   if(form.getAttribute('id')==='quiz'){
@@ -625,14 +738,21 @@ async function pick(input){
   }
  }finally{submit.disabled=input.disabled=false}
 }
-function uploadBlob(file,progress){
+function uploadBlob(file,progress,retry=true){
  return new Promise((resolve,reject)=>{
   const xhr=new XMLHttpRequest()
   xhr.open('POST',backend+'/upload');for(const [header,value] of Object.entries(sessionHeaders()))xhr.setRequestHeader(header,value);xhr.setRequestHeader('Content-Type',file.type)
   xhr.responseType='json'
   xhr.upload.onprogress=e=>{if(e.lengthComputable)progress(Math.round(e.loaded/e.total*100))}
   xhr.onerror=xhr.onabort=()=>reject(Error('Envio interrompido. Tente novamente.'))
-  xhr.onload=()=>xhr.status===200?resolve(xhr.response.key):reject(Error(xhr.response?.error||'Falha ao enviar arquivo.'))
+  xhr.onload=async()=>{
+   if(xhr.status===200)return resolve(xhr.response.key)
+   if(xhr.status===401&&retry&&!leaving){
+    try{if(await restoreDevice())return resolve(uploadBlob(file,progress,false))}
+    catch(e){return reject(e)}
+   }
+   reject(Error(xhr.response?.error||'Falha ao enviar arquivo.'))
+  }
   xhr.send(file)
  })
 }
@@ -803,9 +923,9 @@ try{
  const ownerLogin=!pages&&online&&new URLSearchParams(location.search).get('gestao')==='1'
  if(ownerLogin){
   history.replaceState(null,'','/')
-  try{me=await api('owner')}catch(error){toast(error.message)}
+  try{me=await signIn('owner',{})}catch(error){toast(error.message)}
  }
- if(!me)me=await api('me')
+ if(!me)me=await openAccount()
  await render()
 }catch{app.innerHTML=empty('Aqua-Brasil indisponível','Verifique se o servidor está ativo.','<a class="ghost" href="./">Tentar novamente</a>')}
 
