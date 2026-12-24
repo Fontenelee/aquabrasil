@@ -44,10 +44,10 @@ async function rememberDevice(user){
   toast('O acesso atual funciona, mas não foi possível salvar o login neste dispositivo.')
  }
 }
-async function restoreDevice(){
+async function restoreDevice(saved){
  if(resuming)return resuming
  resuming=(async()=>{
-  const device=await deviceStore('read').catch(()=>null)
+  const device=saved||await deviceStore('read').catch(()=>null)
   if(!device)return null
   if(me?.user&&me.user.id!==device.uid){location.replace(homeURL);return null}
   const {publicKey,privateKey}=device
@@ -72,7 +72,8 @@ async function openAccount(){
    if(!saved)pageToken=sessionStorage.getItem('aquabrasil.session')||''
    sessionStorage.removeItem('aquabrasil.session')
   }catch{}
-  if(saved)return (await restoreDevice())||{user:null}
+  if(saved)return (await restoreDevice(saved))||{user:null}
+  if(!pageToken)return {user:null}
  }
  const account=await requestAPI('me',{})
  if(account.user){
@@ -106,11 +107,32 @@ async function signOut(){
  location.replace(admin?'/signout-with-chatgpt?return_to=%2F':homeURL)
 }
 
-let library
-async function readLibrary(){
- if(!library)library=pages?await api('library'):await import('/library.mjs')
- return library
+// Compartilha leituras em andamento somente na sessão atual. O feed continua ao vivo.
+let library,studyFlight,studyUntil=0,studyGeneration=0
+function invalidateStudy(){
+ studyGeneration++
+ studyFlight=null
+ studyUntil=0
 }
+async function prepareStudy(){
+ if(courses&&Date.now()<studyUntil)return
+ if(studyFlight)return studyFlight
+ const generation=studyGeneration
+ studyFlight=(async()=>{
+  const [data,base]=await Promise.all([
+   api('catalog',{withLibrary:pages&&!library}),
+   library||(!pages?import('/library.mjs'):null)
+  ])
+  const lib=base||data.library||await api('library')
+  if(generation!==studyGeneration)return
+  library=lib
+  sources=lib.sources
+  overrideStudy(lib,data)
+  studyUntil=Date.now()+60000
+ })().finally(()=>{if(generation===studyGeneration)studyFlight=null})
+ return studyFlight
+}
+
 const online=location.protocol==='https:'
 const paths={
  download:'M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
@@ -141,11 +163,110 @@ const link=(route,label,i='',cls='link')=>`<a class="${cls}" href="#${route}">${
 const options=(list,sel)=>list.map(x=>`<option ${x===sel?'selected':''}>${esc(x)}</option>`).join('')
 const stamp=n=>new Date(n).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})
 const pattern='<svg class="pattern" viewBox="0 0 154 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M0 10H22L30 4L38 10L30 16L22 10M38 10H48L57 2L66 10L57 18L48 10M66 10L77 1L88 10L77 19ZM88 10L97 2L106 10L97 18ZM106 10H116L124 4L132 10L124 16L116 10M132 10H154"/><path fill="currentColor" d="M73 10L77 7L81 10L77 13Z"/></svg>'
-const mark='<img class="mark" width="1000" height="206" src="./marca.svg" alt="Aqua-Brasil">',mascot='<img class="mascot" width="1254" height="1254" fetchpriority="high" src="./icone.png?v=original" alt="">'
+const defaultMark='<img class="mark" width="1000" height="206" src="./marca.svg?v=230" alt="Aqua-Brasil">',defaultMascot='<img class="mascot" width="144" height="144" decoding="async" src="./oscar-144.webp?v=230" alt="">'
+const defaultLoginMascot='<img class="mascot" width="512" height="512" fetchpriority="high" src="./oscar-512.webp?v=230" srcset="./oscar-144.webp?v=230 144w, ./oscar-320.webp?v=230 320w, ./oscar-512.webp?v=230 512w, ./oscar-768.webp?v=230 768w" sizes="(max-width:800px) 106px, 240px" alt="">'
 const levels=['Iniciante','Intermediário','Avançado','Profissional']
 const topics=['Geral','Água doce','Marinho','Plantados','Jumbo'],sections=[
  ['inicio','Início','home'],['concursos','Concursos','trophy'],['comunidade','Comunidade','users'],['cursos','Cursos','book'],['especies','Espécies','fish'],['comparar','Compatibilidade','swap'],['chat','Conversas','chat'],['aquarios','Meus aquários','tank'],['salvos','Salvos','heart'],['perfil','Meu perfil','person']]
-let me,fish,courses,sources,page,part,sub,renderId=0,timer,noticeTimer,contacts=[],postList=[],competition,monthly,signup=false,thread,lastMsg='',historyRows=[],roomRequest=0
+let me,fish,courses,sources,page,part,sub,renderId=0,timer,noticeTimer,contacts=[],postList=[],competition,monthly,signup=false,thread,historyRows=[],roomRequest=0
+// Os elementos oficiais ficam separados do feed, dos perfis e das conversas.
+let theme={},studyEdits={},courseOriginals=[],mark=defaultMark,mascot=defaultMascot,loginMascot=defaultLoginMascot
+const defaults={
+ entry:{tagline:'Do primeiro aquário ao manejo avançado.',title:'Boas-vindas!',intro:'Entre na sua comunidade de aquaristas.',register:'Crie sua conta',subtitle:'Escolha como aparecer na comunidade.',login:'Entrar',create:'Criar conta'},
+ home:{title:'Oscar',latin:'Astronotus ocellatus',facts:'Água doce · Amazônia · Territorialista',cta:'Conhecer espécie'},
+ contest:{title:'Aquário do mês',invite:'Mostre sua montagem e vote na sua favorita.',cta:'Ver concurso',open:'Envie uma foto autoral do seu aquário.',closed:'Votação encerrada.'},
+ community:{title:'Comunidade',invite:'Ver publicações',headline:'Como é o seu aquário?',body:'Conte o que você cria, o volume da montagem e o que gostaria de aprender com a comunidade.',post:'Criar publicação',stories:'Fotos e vídeos de 24 horas de quem você segue.',search:'Buscar aquaristas por nome ou @usuário'},
+ menu:Object.fromEntries(sections.map(([id,label])=>[id,label])),
+ palette:{mint:'#92f3e3',ink:'#03282d',paper:'#f6fffe',glass:'#092f38',dim:'#c2d9d9',button:'#81e7d6',buttonText:'#002d34'}
+}
+const copy=(slot,key)=>esc(theme[slot]?.[key]||defaults[slot][key])
+const illustration=(slot,item=theme[slot]||studyEdits[slot])=>{
+ const k=item?.image?.key
+ if(!/^[a-f0-9-]{36}$/.test(k))return ''
+ return ['mascot','logo','background'].includes(slot)?backend+'/brand/'+k:privateURL('/media/'+k)
+}
+function customArt(slot){
+ const url=illustration(slot)
+ return url?' style="background-image:url('+esc(url)+');background-size:cover;background-position:center"':''
+}
+function applyTheme(config={}){
+ theme=config
+ const root=document.documentElement
+ const palette=theme.palette||{}
+ for(const name of Object.keys(defaults.palette)){
+  const value=palette[name]
+  if(/^#[a-f0-9]{6}$/i.test(value))root.style.setProperty('--'+name,value+(name==='glass'?'d9':''))
+  else root.style.removeProperty('--'+name)
+ }
+ root.toggleAttribute('data-tinted',!!palette.glass)
+ for(const [slot,name] of [['background','agua'],['home','feature'],['contest','competition']]){
+  const src=illustration(slot)
+  if(src)root.style.setProperty('--'+name,'url("'+src+'")')
+  else root.style.removeProperty('--'+name)
+ }
+ const logo=illustration('logo'),oscar=illustration('mascot')
+ mark=logo?'<img class="mark" width="1000" height="206" alt="Aqua-Brasil" src="'+esc(logo)+'">':defaultMark
+ mascot=oscar?'<img class="mascot" width="144" height="144" alt="" src="'+esc(oscar)+'">':defaultMascot
+ loginMascot=oscar?mascot:defaultLoginMascot
+}
+function showBrand(img){
+ if(!img.matches?.('img.mascot,img.mark,img.sampleLogo,img.sampleIcon'))return
+ img.classList.add('ready')
+}
+document.addEventListener('load',e=>showBrand(e.target),true)
+document.addEventListener('error',e=>{
+ const img=e.target
+ if(img.matches?.('img.mascot,img.mark,img.sampleLogo,img.sampleIcon')&&img.src.includes('/brand/')){
+  img.src=img.matches('.mark,.sampleLogo')?'./marca.svg?v=230':'./oscar-512.webp?v=230'
+ }
+},true)
+async function refreshEntry(){
+ const publicTheme=await requestAPI('appearance')
+ if(me?.user||!$('.auth')||JSON.stringify(publicTheme)===JSON.stringify(theme))return
+ applyTheme(publicTheme)
+ const identity=$('.identity')
+ if(identity)identity.innerHTML=loginMascot+mark+'<p>'+copy('entry','tagline')+'</p>'+pattern
+ $('.authbox h1').textContent=theme.entry?.[signup?'register':'title']||defaults.entry[signup?'register':'title']
+ $('.authbox p').textContent=theme.entry?.[signup?'subtitle':'intro']||defaults.entry[signup?'subtitle':'intro']
+ $('#account .primary').innerHTML=copy('entry',signup?'create':'login')+ic('arrow')
+ $('.switch button').textContent=theme.entry?.[signup?'login':'create']||defaults.entry[signup?'login':'create']
+}
+function overrideStudy(lib,extra){
+ studyEdits=extra.edits||{}
+ const safe=slot=>Object.fromEntries(Object.entries(studyEdits[slot]||{}).filter(([k])=>k!=='image').map(([k,v])=>[k,esc(v)]))
+ fish=lib.fish.map(f=>({...f,...safe('fish.'+f.id)}))
+ courseOriginals=extra.courses
+ courses=mergeCatalog(lib.courses,extra)
+ for(const c of courses){
+  Object.assign(c,safe('course.'+c.id))
+  c.lessons.forEach((l,i)=>{
+   if(l.custom)return
+   const raw=studyEdits['lesson.'+c.id+'-'+i]
+   if(!raw)return
+   const correct=l.options.indexOf(l.correct)
+   const options=l.options.map((o,j)=>raw['a'+j]?esc(raw['a'+j]):o)
+   Object.assign(l,safe('lesson.'+c.id+'-'+i),{options,correct:options[correct],body:raw.body||l.body})
+  })
+ }
+}
+async function visualEditor(start){
+ if(!me?.admin)return
+ const [module]=await Promise.all([import('./editor.js?v=231'),prepareStudy()])
+ if(!me?.admin)return
+ module.openEditor({start,defaults,theme,library,courses,courseOriginals,studyEdits,modal,dialog,esc,ic,illustration,processPhoto,
+  async publish(slot,values,file,existing,progress){
+   const key=file?await uploadBlob(file,progress):existing
+   try{await api('visual',{slot,values,assets:key?[key]:[]})}
+   catch(e){if(file)api('discard',{keys:[key]}).catch(()=>{});throw e}
+   me=await api('me')
+   invalidateStudy()
+   await render(true)
+   toast('Alteração publicada. Os aquaristas verão a atualização ao reabrir o app.')
+  },
+  lesson:(id,index)=>studioForm(index==='new'?(id?'append':'new'):courses.find(c=>c.id===id)?.lessons[index]?.custom?'update':'material',id,index)
+ })
+}
+
 const pref=(k,v)=>me.prefs.find(p=>p.kind===k&&p.key===v)
 const profileLabel=u=>`${photoFor(u)}<span class="userlabel">${esc(u.name)}<small>@${esc(u.handle)}</small></span>`
 const author=u=>btn('usuario:'+(u.uid||u.id),profileLabel(u),'','author')
@@ -172,7 +293,10 @@ dialog.onclose=()=>{
  dialog.innerHTML=''
 }
 dialog.onclick=e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}}
+// Em Pages a mesma URL reaproveita a autorização CORS entre consultas.
+const reads=new Set(['challenge','resume','catalog','feed','messages','unread','people','viewProfile','connections','library','tanks','contest','me'])
 async function requestAPI(path,data={}){
+ if(pages&&reads.has(path)){data={...data,op:path};path='query'}
  const res=await fetch(backend+'/api/'+path,{credentials:pages?'omit':'same-origin',method:'POST',headers:{...sessionHeaders(),'Content-Type':'application/json'},body:JSON.stringify(data)})
  let obj=await res.json()
  if(pages){
@@ -194,57 +318,72 @@ async function api(path,data={}){
   const account=version===accessVersion?await restoreDevice():me
   if(account?.user)return requestAPI(path,data)
   if(!leaving){
-   pageToken='';me=null;fileTickets.clear()
-   dialog.close();signup=false;login()
+   pageToken='';me=null;fileTickets.clear();invalidateStudy();courses=null;library=null;contacts=[];unread=0;badgeAt=0
+   dialog.close();signup=false;applyTheme();login();refreshEntry().catch(()=>{})
   }
   throw error
  }
 }
 function login(){
  clearInterval(timer);renderId++;document.title='Aqua-Brasil · '+(signup?'Cadastro':'Entrar')
- app.innerHTML=`<main class="auth"><div class="identity">${mascot}${mark}<p>Do primeiro aquário ao manejo avançado.</p>${pattern}</div>
- <section class="pane authbox"><h1>${signup?'Crie sua conta':'Boas-vindas!'}</h1><p>${signup?'Escolha como aparecer na comunidade.':'Entre na sua comunidade de aquaristas.'}</p>
+ app.innerHTML=`<main class="auth"><div class="identity">${loginMascot}${mark}<p>${copy('entry','tagline')}</p>${pattern}</div>
+ <section class="pane authbox"><h1>${copy('entry',signup?'register':'title')}</h1><p>${copy('entry',signup?'subtitle':'intro')}</p>
  <form id="account">${signup?'<label>Nome de exibição<input required name="name" maxlength="40" minlength="2" placeholder="Seu nome" autocomplete="name"></label>':''}
  <label>Usuário<input required name="handle" placeholder="seu_usuario" autocomplete="username" autocapitalize="none" pattern="[A-Za-z0-9_]{3,24}" title="Use 3 a 24 letras sem acentos, números ou sublinhados"></label>
  <label>Senha<span class="password"><input required name="password" type="password" minlength="8" maxlength="128" placeholder="${signup?'Pelo menos 8 caracteres':'Sua senha'}" autocomplete="${signup?'new-password':'current-password'}">${icon('show','Mostrar ou ocultar senha','eye')}</span></label>
  ${signup?'<label>Experiência<select name="level">'+options(levels)+'</select></label>':''}
- <button class="primary">${signup?'Criar conta':'Entrar'}${ic('arrow')}</button></form>
- <div class="switch">${signup?'Já tem conta?':'Primeira vez aqui?'} ${btn('signup',signup?'Entrar':'Criar conta','','link')}</div>
+ <button class="primary">${copy('entry',signup?'create':'login')}${ic('arrow')}</button></form>
+ <div class="switch">${signup?'Já tem conta?':'Primeira vez aqui?'} ${btn('signup',copy('entry',signup?'login':'create'),'','link')}</div>
  <div class="authlinks">
  ${!signup&&!navigator.userAgent.includes('AquaBrasilAndroid/')?'<a class="downloadApk" href="https://github.com/Fontenelee/aquabrasil/releases/latest/download/Aqua-Brasil-Android.apk">'+ic('download')+'Baixar para Android</a>':''}
  ${online&&!signup?'<a class="ownerlink" href="https://aqua-brasil.gradskycompany.chatgpt.site/signin-with-chatgpt?return_to=%2F%3Fgestao%3D1" target="_top">Acesso do administrador</a>':''}</div></section></main>`
 }
 const heading=(title,extra='')=>`<div class="heading"><h1>${title}</h1>${extra}</div>`
 const empty=(title,txt,action='')=>`<section class="pane empty"><h2>${title}</h2><p>${txt}</p>${action}</section>`
-const tabs=()=>sections.map(([r,l,i])=>link(r,l,i,'tab '+(r===page?'on':''))).join('')
-function menu(){modal(`<div class="row">${mascot}${mark}</div><nav>${tabs()}</nav>${btn('share','Compartilhar app','share','tab')}${btn('logout','Sair da conta','quit','tab')}`,'drawer')}
+const tabs=()=>sections.map(([r,l,i])=>link(r,copy('menu',r),i,'tab '+(r===page?'on':''))).join('')
+function menu(){modal(`<div class="row">${mascot}${mark}</div><nav>${me.admin?btn('visual','Editor visual','gear','tab adminLink'):''}${tabs()}</nav>${btn('share','Compartilhar app','share','tab')}${btn('logout','Sair da conta','quit','tab')}`,'drawer')}
 function shell(){
  document.title='Aqua-Brasil · '+(sections.find(a=>a[0]===page)?.[1]||'Início')
  app.innerHTML=`<header><div class="top">${icon('menu','Abrir menu','menu','glass')}${link('inicio',mascot+mark,'','brand')}
- <nav>${sections.filter(s=>['cursos','especies','comunidade','concursos'].includes(s[0])).map(([r,l,i])=>link(r,l,i,page===r?'on':'')).join('')}</nav>
+ <nav>${sections.filter(s=>['cursos','especies','comunidade','concursos'].includes(s[0])).map(([r,l,i])=>link(r,copy('menu',r),i,page===r?'on':'')).join('')}</nav>
  <div class="row actions">${link('chat',ic('chat')+'<b class="unread" hidden></b><span class="sr">Conversas</span>','','round glass')}${link('perfil',photoFor(me.user)+'<span class="sr">Meu perfil</span>','','profile')}</div></div></header>
  <main id="view" aria-live="polite"></main>`
 }
+function adaptEffects(){
+ const link=navigator.connection
+ const lite=!!link?.saveData||['slow-2g','2g'].includes(link?.effectiveType)||navigator.deviceMemory<=4||navigator.hardwareConcurrency<=4||matchMedia('(prefers-reduced-motion: reduce)').matches
+ document.documentElement.dataset.performance=lite?'leve':'normal'
+}
+adaptEffects()
+navigator.connection?.addEventListener?.('change',adaptEffects)
+matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change',adaptEffects)
 function prefStyle(){
  const reduced=matchMedia('(prefers-reduced-transparency:reduce),(prefers-contrast:more)').matches
- document.documentElement.dataset.material=localStorage.material||(reduced?'Sólido':'Cristal')
+ let pref
+ try{pref=localStorage.material}catch{}
+ document.documentElement.dataset.material=pref||(reduced?'Sólido':'Cristal')
 }
 prefStyle()
 function monthLabel(s){return new Date(s+'-15T12:00:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}
 const favButton=f=>icon('fav:'+f.id,pref('fav',f.id)?'Remover dos salvos':'Salvar espécie','heart','glass fav '+(pref('fav',f.id)?'liked':''))
-function home(){
+function learnCard(){
  const ongoing=courses.find(c=>c.lessons.some((_,i)=>pref('done',c.id+'-'+i))&&c.lessons.some((_,i)=>!pref('done',c.id+'-'+i)))||courses[0]
- return `<section class="hero"><div class="hero-image"></div>${favButton(fish[0])}
- <div class="heroText"><h1>Oscar</h1><p><i>Astronotus ocellatus</i></p>
- <div class="row facts">${ic('drop')}Água doce <b>·</b> Amazônia <b>·</b> Territorialista</div>
- ${link('especies/oscar','Conhecer espécie'+ic('arrow'),'','primary')}</div></section>
- <div class="heading"><h2>Concursos</h2>${link('concursos','Ver concurso'+ic('arrow'))}</div>
- <a href="#concursos" class="banner mata"><div><span class="row">${ic('trophy')} ${monthLabel(me.month)}</span><h2>Aquário do mês</h2><p>Mostre sua montagem e vote na sua favorita.</p></div><span class="round glass">${ic('arrow')}</span></a>
- <div class="heading"><h2>Comunidade</h2>${link('comunidade','Ver publicações'+ic('arrow'))}</div>
- <div class="pair"><div id="latest"></div><section class="pane learn"><h3>${ic('book')} Cursos</h3><h2>${ongoing.title}</h2><p>${ongoing.lessons.length} aulas · ${ongoing.level}</p>${link('cursos/'+ongoing.id,'Abrir curso'+ic('arrow'),'','ghost')}</section></div>`
+ return `<h3>${ic('book')} Cursos</h3><h2>${ongoing.title}</h2><p>${ongoing.lessons.length} aulas · ${ongoing.level}</p>${link('cursos/'+ongoing.id,'Abrir curso'+ic('arrow'),'','ghost')}`
 }
-function welcome(){return `<div class="pane"><div class="row">${mascot}<b>Aqua-Brasil</b></div><h3>Como é o seu aquário?</h3><p>Conte o que você cria, o volume da montagem e o que gostaria de aprender com a comunidade.</p>${btn('newpost','Criar publicação','plus','ghost')}</div>`}
+function home(){
+ return `<section class="hero"><div class="hero-image"></div>${favButton({id:'oscar'})}
+ <div class="heroText"><h1>${copy('home','title')}</h1><p><i>${copy('home','latin')}</i></p>
+ <div class="row facts">${ic('drop')}${copy('home','facts')}</div>
+ ${link('especies/oscar',copy('home','cta')+ic('arrow'),'','primary')}</div></section>
+ <div class="heading"><h2>${copy('menu','concursos')}</h2>${link('concursos',copy('contest','cta')+ic('arrow'))}</div>
+ <a href="#concursos" class="banner mata"><div><span class="row">${ic('trophy')} ${monthLabel(me.month)}</span><h2>${copy('contest','title')}</h2><p>${copy('contest','invite')}</p></div><span class="round glass">${ic('arrow')}</span></a>
+ <div class="heading"><h2>${copy('community','title')}</h2>${link('comunidade',copy('community','invite')+ic('arrow'))}</div>
+ <div class="pair"><div id="latest"></div><section class="pane learn" id="continue">${courses?learnCard():link("cursos","Abrir cursos","book","link")}</section></div>`
+}
+function welcome(){return `<div class="pane"><div class="row">${mascot}<b>Aqua-Brasil</b></div><h3>${copy('community','headline')}</h3><p>${copy('community','body')}</p>${btn('newpost',copy('community','post'),'plus','ghost')}</div>`}
 function art(n){
+ const style=customArt('fish.'+fish[n].id)
+ if(style)return '<div class="portrait"'+style+'></div>'
  if(!n)return '<div class="portrait oscar"></div>'
  return `<div class="portrait gridPic" style="--x:${(n-1)%3*50}%;--y:${[0,46.8,100][Math.floor((n-1)/3)]}%"></div>`
 }
@@ -257,8 +396,8 @@ function filterFish(){
  $('#grid').innerHTML=gallery(fish.filter(f=>(water==='Todas as águas'||f.water===water)&&normalize([f.name,f.latin,f.mood,f.mix,f.space,f.about,f.water,f.id==='neon'||f.id==='guppy'?'dócil':''].join(' ')).includes(term)))
 }
 function guide(f){
- if(!f)return heading('Espécies',link('comparar','Comparar','swap','ghost'))+`<div class="row filters"><input id="search" type="search" placeholder="Buscar por espécie ou comportamento" aria-label="Buscar espécie"><select id="water" aria-label="Tipo de água">${options(['Todas as águas','Doce','Salgada'])}</select></div><div class="grid" id="grid">${gallery(fish)}</div><p class="small">Imagens ilustrativas geradas para o Aqua-Brasil.</p>`
- return `${link('especies','Espécies','back','crumb')}<div class="pane detail"><aside class="species">${art(f.i)}${favButton(f)}<small>Imagem ilustrativa</small></aside><article>
+ if(!f)return heading(copy('menu','especies'),link('comparar','Comparar','swap','ghost'))+`<div class="row filters"><input id="search" type="search" placeholder="Buscar por espécie ou comportamento" aria-label="Buscar espécie"><select id="water" aria-label="Tipo de água">${options(['Todas as águas','Doce','Salgada'])}</select></div><div class="grid" id="grid">${gallery(fish)}</div><p class="small">Imagens ilustrativas geradas para o Aqua-Brasil.</p>`
+ return `${link('especies',copy('menu','especies'),'back','crumb')}<div class="pane detail"><aside class="species">${art(f.i)}${favButton(f)}<small>Imagem ilustrativa</small></aside><article>
  <h1>${f.name}</h1><i>${f.latin}</i><p>${f.mood} · Água ${f.water.toLowerCase()}</p>
  <div class="stats"><strong>pH ${f.ph}</strong><strong>${f.temp} °C</strong></div>
  <small>${f.extra?"Faixas de referência para a espécie.":"Faixas gerais do grupo na OATA."} Confirme as necessidades da espécie e a água de origem antes da compra.</small>
@@ -283,24 +422,24 @@ function compare(){
  else if(a.water==='Salgada')note='O casal de palhaços pode defender o abrigo. Garanta espaço adicional, tocas para o góbio e avaliação de compatibilidade com cada coral.'
  $('#result').innerHTML=`<section class="pane"><h2>${flag}</h2><p>${note}</p><small>Triagem educativa. Uma faixa de pH em comum não garante convivência.</small></section><div class="pair">${[a,b].map(f=>'<section class="pane"><h3>'+link('especies/'+f.id,f.name)+'</h3><p>'+f.space+'</p><p>'+f.mix+'</p>'+source([f.source,...(f.extra||[])])+'</section>').join('')}</div>`
 }
-function comparator(){return heading('Compatibilidade')+'<p>Compare dois peixes ou selecione a mesma espécie para avaliar o grupo.</p><div class="pair">'+['one','two'].map((k,i)=>'<label>Peixe '+(i+1)+'<select id="'+k+'">'+fish.map(f=>'<option value="'+f.i+'" '+(f.id===(i?(part==='neon'?'oscar':'neon'):part||'oscar')?'selected':'')+'>'+f.name+'</option>').join('')+'</select></label>').join('')+'</div><div id="result"></div>'}
+function comparator(){return heading(copy('menu','comparar'))+'<p>Compare dois peixes ou selecione a mesma espécie para avaliar o grupo.</p><div class="pair">'+['one','two'].map((k,i)=>'<label>Peixe '+(i+1)+'<select id="'+k+'">'+fish.map(f=>'<option value="'+f.i+'" '+(f.id===(i?(part==='neon'?'oscar':'neon'):part||'oscar')?'selected':'')+'>'+f.name+'</option>').join('')+'</select></label>').join('')+'</div><div id="result"></div>'}
 function courseTiles(search=''){
  return courses.map(c=>{
  const done=c.lessons.filter((_,i)=>pref('done',c.id+'-'+i)).length
  if(search&&!normalize(c.title+c.tag).includes(search)){
   return c.lessons.map((l,i)=>normalize(l.title+l.body+l.q).includes(search)?link('cursos/'+c.id+'/'+i,'<span><small>'+c.title+'</small>'+l.title+'</span>'+ic('arrow'),'','line pane'):'').join('')
  }
- return link('cursos/'+c.id,`<div class="courseArt ${c.art}"></div><div class="caption"><small>${c.level} · ${c.lessons.length} aulas</small><h3>${c.title}</h3><progress value="${done}" max="${c.lessons.length}"></progress><span>${done} de ${c.lessons.length} concluídas</span></div>`,'','course pane')
+ return link('cursos/'+c.id,`<div class="courseArt ${c.art}"${customArt('course.'+c.id)}></div><div class="caption"><small>${c.level} · ${c.lessons.length} aulas</small><h3>${c.title}</h3><progress value="${done}" max="${c.lessons.length}"></progress><span>${done} de ${c.lessons.length} concluídas</span></div>`,'','course pane')
  }).join('')||'<p>Nenhuma aula encontrada. Tente “CO2”, “pH” ou “corais”.</p>'
 }
 function academy(){
  const c=courses.find(c=>c.id===part)
- if(!c)return heading('Cursos',me.admin?btn('studio:new','Criar curso','plus','primary'):link('especies','Guia de peixes','fish','ghost'))+`<p>${courses.length} cursos e ${courses.reduce((a,c)=>a+c.lessons.length,0)} aulas com atividades práticas. O progresso fica salvo na sua conta.</p>
+ if(!c)return heading(copy('menu','cursos'),me.admin?btn('studio:new','Criar curso','plus','primary'):link('especies','Guia de peixes','fish','ghost'))+`<p>${courses.length} cursos e ${courses.reduce((a,c)=>a+c.lessons.length,0)} aulas com atividades práticas. O progresso fica salvo na sua conta.</p>
  <div class="row tools">${btn('ph','Entender meu pH','drop','ghost')}${link('comparar','Compatibilidade','swap','ghost')}</div>
  <input type="search" id="courseSearch" aria-label="Buscar nas aulas" placeholder="Buscar por pH, plantas, CO₂, corais…">
  <div class="grid" id="courseGrid">${courseTiles()}</div>`
  const i=Number(sub),l=c.lessons[i]
- if(!l)return `${link('cursos','Cursos','back','crumb')}<article class="pane reading"><div class="wide ${c.art}"></div><h1>${c.title}</h1><p>${c.level} · ${c.lessons.length} aulas</p>${me.admin?btn('studio:append','Adicionar aula','plus','primary'):''}${c.lessons.map((l,j)=>link('cursos/'+c.id+'/'+j,'<span>'+ (j+1)+'. '+l.title+'</span>'+ic(pref('done',c.id+'-'+j)?'check':'arrow'),'','line')).join('')}</article>`
+ if(!l)return `${link('cursos',copy('menu','cursos'),'back','crumb')}<article class="pane reading"><div class="wide ${c.art}"${customArt('course.'+c.id)}></div><h1>${c.title}</h1><p>${c.level} · ${c.lessons.length} aulas</p>${me.admin?'<div class="row tools">'+btn('visual:course.'+c.id,'Editar curso','edit','ghost')+btn('studio:append','Adicionar aula','plus','primary')+'</div>':''}${c.lessons.map((l,j)=>link('cursos/'+c.id+'/'+j,'<span>'+ (j+1)+'. '+l.title+'</span>'+ic(pref('done',c.id+'-'+j)?'check':'arrow'),'','line')).join('')}</article>`
  const done=pref('done',c.id+'-'+i)
  if(l.custom)return customLesson(c,l,i,done)
  return `${link('cursos/'+c.id,c.title,'back','crumb')}<article class="pane reading"><small>Aula ${i+1} de ${c.lessons.length}${done?' · Concluída':''}</small><h1>${l.title}</h1>
@@ -324,8 +463,8 @@ function publication(p,short=false){
 }
 function contest(){
  const c=competition,current=c.current===c.key,mine=c.posts.some(p=>p.uid===me.user.id)
- return heading('Concursos',`<select id="month" aria-label="Edição do concurso">${[...new Set([c.current,...c.months])].map(m=>'<option value="'+m+'" '+(m===c.key?'selected':'')+'>'+monthLabel(m)+'</option>').join('')}</select>`)+
- `<div class="banner mata"><div><h2>Aquário do mês</h2><p>${current?'Envie uma foto autoral do seu aquário.':'Votação encerrada.'}</p></div>${current&&!mine?btn('enter','Participar','trophy','primary'):''}</div>
+ return heading(copy('menu','concursos'),`<select id="month" aria-label="Edição do concurso">${[...new Set([c.current,...c.months])].map(m=>'<option value="'+m+'" '+(m===c.key?'selected':'')+'>'+monthLabel(m)+'</option>').join('')}</select>`)+
+ `<div class="banner mata"><div><h2>${copy('contest','title')}</h2><p>${copy('contest',current?'open':'closed')}</p></div>${current&&!mine?btn('enter','Participar','trophy','primary'):''}</div>
  <p>${current?'Uma foto e um voto por conta. Você pode mudar seu voto até o fim do mês, no horário de Brasília. Não vale votar na própria foto.':'Resultado por número de votos.'} Em caso de empate, as fotos dividem a posição.</p>
  <div class="heading"><h2>${current?'Participantes':'Classificação'} (${c.posts.length})</h2>${btn('reload','Atualizar','','link')}</div><div class="entries">${c.posts.map(p=>publication(p)).join('')||empty('Ainda não há fotos','Participe com uma imagem que mostre sua montagem.')}</div>`
 }
@@ -338,126 +477,211 @@ function stream(){
  return (list.map(p=>publication(p)).join('')||noContent)+(postList.length&&postList.length%30===0?btn('more','Carregar anteriores','','ghost'):'')
 }
 function compose(isContest){
- modal(`<h2>${isContest?'Aquário do mês':'Criar publicação'}</h2><form id="publish">
+ modal(`<h2>${isContest?copy('contest','title'):'Criar publicação'}</h2><form id="publish">
  ${isContest?'':'<label>Tema<select name="topic">'+options(topics)+'</select></label>'}
  <label>${isContest?'Apresente seu aquário':'Compartilhe uma ideia ou dúvida'}<textarea name="body" required rows="5" maxlength="1400" placeholder="Conte sobre a montagem, os peixes ou a rotina…"></textarea></label>
  <label>Foto autoral ${isContest?'':'(opcional)'}<input type="file" name="pic" accept="image/png,image/jpeg,image/webp" ${isContest?'required':''}></label>
  <small>Somente fotos de aquarismo. Evite dados pessoais. Sua publicação fica visível à comunidade.</small>
  <button class="primary">${isContest?'Enviar inscrição':'Publicar'}</button></form>`)
 }
+async function processPhoto(file,kind){
+ const url=new URL('./photo.js?v=230',import.meta.url)
+ if(typeof Worker==='function'&&typeof OffscreenCanvas==='function'&&OffscreenCanvas.prototype.convertToBlob){
+  let worker,timeout
+  try{
+   worker=new Worker(url,{type:'module'})
+   const result=await new Promise(resolve=>{
+    timeout=setTimeout(()=>resolve(null),30000)
+    worker.onmessage=e=>resolve(e.data)
+    worker.onerror=e=>{e.preventDefault();resolve(null)}
+    worker.onmessageerror=()=>resolve(null)
+    worker.postMessage({file,kind})
+   })
+   if(result)return result
+  }catch{
+   // Alguns WebViews oferecem apenas parte das APIs de processamento em segundo plano.
+  }finally{clearTimeout(timeout);worker?.terminate()}
+ }
+ const {preparePhoto}=await import(url.href)
+ return preparePhoto(file,kind)
+}
 async function upload(file){
  if(!file?.size)return null
  if(!['image/jpeg','image/webp','image/png'].includes(file.type)||file.size>14000000)throw Error('Escolha JPG, PNG ou WebP de até 14 MB.')
- const bitmap=await createImageBitmap(file),c=document.createElement('canvas')
- const scale=Math.min(1,1440/Math.max(bitmap.width,bitmap.height))
- c.width=Math.max(1,Math.round(bitmap.width*scale));c.height=Math.max(1,Math.round(bitmap.height*scale))
- const ctx=c.getContext('2d');ctx.imageSmoothingQuality='high';ctx.drawImage(bitmap,0,0,c.width,c.height);bitmap.close()
- for(const quality of [.96,.92,.88,.84,.78,.7]){
-  const url=c.toDataURL('image/jpeg',quality)
-  if(url.length<2260000)return url
- }
- throw Error('Escolha uma foto menor para o concurso.')
+ const blob=await processPhoto(file,'contest')
+ return new Promise((resolve,reject)=>{
+  const reader=new FileReader()
+  reader.onload=()=>resolve(reader.result)
+  reader.onerror=()=>reject(Error('Não foi possível ler a foto.'))
+  reader.readAsDataURL(blob)
+ })
 }
+
 
 const contactLinks=(search='')=>contacts.filter(u=>normalize(u.name+' '+u.handle).includes(normalize(search))).map(u=>link('chat/dm/'+u.id,profileLabel(u)+(u.unread?'<strong>'+u.unread+'</strong>':''),'','contact '+(u.id===thread?.peer?'active':''))).join('')||'<p class="small">Nenhum outro aquarista encontrado.</p>'
 function chat(){
  const dm=part==='dm',u=contacts.find(t=>t.id===Number(sub)),room=topics[Number(sub)]||topics[0]
  if(dm&&!u)return empty('Contato indisponível','Confira a lista de aquaristas.',link('chat','Ir para as salas'))
- thread=dm?{peer:u.id}:{room};lastMsg='';historyRows=[]
- return heading('Conversas',btn('directory','Aquaristas','users','ghost'))+`<section class="pane chat"><aside class="directory"><h3>Salas públicas</h3>
+ thread=dm?{peer:u.id}:{room};historyRows=[]
+ return heading(copy('menu','chat'),btn('directory','Aquaristas','users','ghost'))+`<section class="pane chat"><aside class="directory"><h3>Salas públicas</h3>
  ${topics.map((r,i)=>link('chat/sala/'+i,r,'chat','room '+(thread.room===r?'active':''))).join('')}<h3>Privadas</h3><div id="contacts">${contactLinks()}</div></aside>
  <div class="conversation"><div class="row chathead">${dm?author(u):ic('chat')+'<b>'+room+'</b>'}<small>${dm?'Privada':'Sala pública'}</small></div>
  <div id="messages" role="log"></div>
  <form id="send">${picker("chat",4)}<input name="body" maxlength="1200" placeholder="${dm?'Mensagem privada…':'Mensagem para a sala…'}" aria-label="Mensagem" autocomplete="off"><button class="round primary" aria-label="Enviar mensagem">${ic('send')}</button></form></div></section>`
 }
-async function refreshChat(older=false){
- const current=thread,req=++roomRequest
- if(!current||page!=='chat')return
- const rows=await api('messages',{...current,...(older?{before:historyRows[0]?.id}:{})})
- const box=$('#messages')
- if(current!==thread||!box||req!==roomRequest)return
- if(!older&&lastMsg===String(rows.at(-1)?.id||0))return
- const down=box.scrollTop+box.clientHeight>=box.scrollHeight-55,oldHeight=box.scrollHeight
- if(!older)lastMsg=String(rows.at(-1)?.id||0)
- const unique=new Map((older?[...rows,...historyRows]:[...historyRows,...rows]).map(r=>[r.id,r]))
- historyRows=[...unique.values()]
- if(older||oldHeight===0||!box.innerHTML)box.dataset.older=rows.length===80?'yes':'no'
- const playing=new Map([...box.querySelectorAll('video')].map(v=>[v.src,v]))
- box.innerHTML=(box.dataset.older==='yes'?btn('earlier','Mensagens anteriores','','link'):'')+(historyRows.map(m=>`<div class="bubble ${m.uid===me.user.id?'mine':''}">${!current.peer&&m.uid!==me.user.id?btn('usuario:'+m.uid,esc(m.name),'','link'):''}${attachments(m.assets)}<div class="body">${esc(m.body)}</div><small>${stamp(m.at)}</small></div>`).join('')||'<div class="quiet">'+ic(current.peer?'lock':'chat')+'<h3>'+(current.peer?'Conversa privada':'Abra a conversa')+'</h3><p>'+(current.peer?'Visível no app apenas para vocês dois.':'Envie a primeira mensagem para a sala '+current.room+'.')+'</p></div>')
- for(const v of box.querySelectorAll('video'))if(playing.has(v.src))v.replaceWith(playing.get(v.src))
- if(older)box.scrollTop+=box.scrollHeight-oldHeight
- else if(down||rows.at(-1)?.uid===me.user.id)box.scrollTop=box.scrollHeight
+function bubble(m){
+ return `<div class="bubble ${m.uid===me.user.id?'mine':''}">${!thread.peer&&m.uid!==me.user.id?btn('usuario:'+m.uid,esc(m.name),'','link'):''}${attachments(m.assets)}<div class="body">${esc(m.body)}</div><small>${stamp(m.at)}</small></div>`
 }
+async function refreshChat(older=false){
+ const current=thread,req=older?roomRequest:++roomRequest
+ if(!current||page!=='chat')return
+ const cursor=older?{before:historyRows[0]?.id}:{after:historyRows.at(-1)?.id}
+ const rows=await api('messages',{...current,...cursor})
+ const box=$('#messages')
+ if(current!==thread||!box||!older&&req!==roomRequest)return
+ const first=!historyRows.length
+ const prev=historyRows[0]?.id,last=historyRows.at(-1)?.id
+ const added=first?rows:rows.filter(m=>older?m.id<prev:m.id>last)
+ if(!older&&!added.length&&box.childElementCount)return
+ const down=box.scrollTop+box.clientHeight>=box.scrollHeight-55,oldHeight=box.scrollHeight
+ if(first)box.replaceChildren()
+ if(older&&cursor.before!==prev)return
+ if(older)box.querySelector('[data-act="earlier"]')?.remove()
+ if(older)historyRows.unshift(...added)
+ else historyRows.push(...added)
+ const earlier=(first||older)&&rows.length===80?btn('earlier','Mensagens anteriores','','link'):''
+ // Mantenha o vídeo em execução e os anexos já decodificados ao receber mensagens.
+ box.insertAdjacentHTML(older?'afterbegin':'beforeend',earlier+added.map(bubble).join(''))
+ if(!historyRows.length)box.innerHTML='<div class="quiet">'+ic(current.peer?'lock':'chat')+'<h3>'+(current.peer?'Conversa privada':'Abra a conversa')+'</h3><p>'+(current.peer?'Visível no app apenas para vocês dois.':'Envie a primeira mensagem para a sala '+current.room+'.')+'</p></div>'
+ if(older)box.scrollTop+=box.scrollHeight-oldHeight
+ else if(first||down||added.at(-1)?.uid===me.user.id)box.scrollTop=box.scrollHeight
+ if(current.peer&&added.length&&!older){
+  const contact=contacts.find(c=>c.id===current.peer)
+  if(contact?.unread){unread=Math.max(0,unread-contact.unread);contact.unread=0;paintBadge();$('#contacts').innerHTML=contactLinks()}
+ }
+}
+
 function directory(){modal('<h2>Conversas</h2><h3>Salas públicas</h3>'+topics.map((t,i)=>link('chat/sala/'+i,t,'chat','room')).join('')+'<h3>Privadas</h3><input id="filterUsers" type="search" placeholder="Nome ou usuário" aria-label="Buscar aquarista"><section id="userList">'+contactLinks()+'</section>')}
-function profile(){return link('perfil','Meu perfil','back','crumb')+heading('Editar perfil',btn('logout','Sair','quit'))+`<section class="pair"><div class="pane"><div class="row">${profileLabel(me.user)}${icon('avatar','Trocar foto do perfil','photo','glass')}</div><form id="edit">
+function profile(){return link('perfil',copy('menu','perfil'),'back','crumb')+heading('Editar perfil',btn('logout','Sair','quit'))+`<section class="pair"><div class="pane"><div class="row">${profileLabel(me.user)}${icon('avatar','Trocar foto do perfil','photo','glass')}</div><form id="edit">
  <label>Nome de exibição<input name="name" required minlength="2" maxlength="40" value="${esc(me.user.name)}"></label><label>Experiência<select name="level">${options(levels,me.user.level)}</select></label>
  <label>Sobre você<textarea name="bio" maxlength="300">${esc(me.user.bio)}</textarea></label><button class="primary">Salvar perfil</button></form></div>
  <aside class="pane"><h2>Preferências</h2><label>Acabamento<select id="style">${options(['Cristal','Fosco','Sólido'],document.documentElement.dataset.material)}</select></label>
  ${link('aquarios','Meus aquários','tank','line')}${link('salvos','Espécies salvas','heart','line')}${link('cursos',me.prefs.filter(p=>p.kind==='done').length+' de '+courses.reduce((n,c)=>n+c.lessons.length,0)+' aulas concluídas','book','line')}
  <h3>Contatos bloqueados</h3>${me.blocked.map(u=>btn('unblock:'+u.id,'Desbloquear @'+esc(u.handle),'','line')).join('')||'<small>Você não bloqueou ninguém.</small>'}</aside></section>`}
 function tanks(list){
- return heading('Meus aquários',btn('newtank','Cadastrar','plus','primary'))+'<p>'+ic('lock')+' Diário privado da sua conta</p>'+ (list.map(t=>`<section class="pane tank"><div class="row spread"><h2>${esc(t.title)}</h2>${icon('deltank:'+t.id,'Excluir aquário','trash')}</div><p>Água ${t.water.toLowerCase()} · ${t.liters} L</p>${btn('log:'+t.id,'Registrar medição','plus')}
+ return heading(copy('menu','aquarios'),btn('newtank','Cadastrar','plus','primary'))+'<p>'+ic('lock')+' Diário privado da sua conta</p>'+ (list.map(t=>`<section class="pane tank"><div class="row spread"><h2>${esc(t.title)}</h2>${icon('deltank:'+t.id,'Excluir aquário','trash')}</div><p>Água ${t.water.toLowerCase()} · ${t.liters} L</p>${btn('log:'+t.id,'Registrar medição','plus')}
  ${t.log.map(l=>'<div class="line log"><small>'+stamp(l.at)+'</small><b>pH '+l.ph+'</b><b>'+l.temp+' °C</b><span>'+esc(l.note)+'</span></div>').join('')}</section>`).join('')||empty('Comece pelo seu aquário','Cadastre o volume e o tipo de água. Depois, registre as mudanças ao longo do tempo.'))}
 function tankModal(k){
  modal(k?`<h2>Registrar medição</h2><form id="reading"><input type="hidden" name="tank" value="${k}"><label>pH<input type="number" name="ph" min="0" max="14" step="0.01" required></label><label>Temperatura em °C<input name="temp" type="number" step="0.1" min="0" max="55" required></label><label>Observações<textarea name="note" maxlength="250"></textarea></label><button class="primary">Registrar</button></form>`:`<h2>Novo aquário</h2><form id="tank"><label>Nome<input name="title" maxlength="60" required></label><label>Água<select name="water">${options(['Doce','Salgada','Salobra'])}</select></label><label>Volume útil em litros<input name="liters" required type="number" min="1" step="0.1"></label><button class="primary">Cadastrar</button></form>`)
 }
+let unread=0,badgeAt=0,badgeFlight,peopleFlight
+function paintBadge(){
+ const badge=$('.unread')
+ if(badge){badge.textContent=unread;badge.hidden=!unread}
+}
+async function refreshBadge(){
+ if(Date.now()-badgeAt<15000)return
+ if(badgeFlight)return badgeFlight
+ const started=Date.now()
+ badgeFlight=api('unread').then(row=>{
+  if(started>=badgeAt&&me?.user){
+   unread=row.unread
+   badgeAt=Date.now()
+   paintBadge()
+  }
+ }).finally(()=>{badgeFlight=null})
+ return badgeFlight
+}
 async function refreshPeople(n){
- const result=await api('people')
+ if(!peopleFlight)peopleFlight=api('people').finally(()=>{peopleFlight=null})
+ const result=await peopleFlight
  if(n!==renderId)return
- const changed=JSON.stringify(contacts)!==JSON.stringify(result);contacts=result
- const count=contacts.reduce((a,u)=>a+u.unread,0),badge=$('.unread')
- if(badge){badge.textContent=count;badge.hidden=!count}
+ const changed=JSON.stringify(contacts)!==JSON.stringify(result)
+ contacts=result
+ unread=result.reduce((a,u)=>a+u.unread,0)
+ badgeAt=Date.now()
+ paintBadge()
  if(changed&&$('#contacts'))$('#contacts').innerHTML=contactLinks()
+}
+function scheduleUpdates(n){
+ // Não empilhar requisições em rede lenta, nem gastar bateria com a aba oculta.
+ let nextPeople=Date.now()+15000
+ let busy=false
+ timer=setInterval(async()=>{
+  if(n!==renderId||document.hidden||busy||leaving)return
+  busy=true
+  try{
+   if(thread)await refreshChat()
+   if(n!==renderId)return
+   if(thread&&Date.now()>=nextPeople){
+    nextPeople=Date.now()+15000
+    await refreshPeople(n)
+   }else if(!thread)await refreshBadge()
+   if(n===renderId&&stories.length&&['comunidade','perfil'].includes(page)&&stories.some(s=>s.at+86400000<=Date.now())){
+    const now=Date.now()
+    stories=stories.filter(s=>s.at+86400000>now)
+    if($('.storyrow'))$('.storyrow').outerHTML=storyList()
+    if(viewer?.isStory&&viewer.list[viewer.index]?.at+86400000<=now)dialog.close()
+   }
+  }catch(err){
+   if(n!==renderId)return
+   if(thread){
+    clearInterval(timer)
+    $('#messages').innerHTML='<p>Conversa indisponível.</p>'+btn('reload','Reconectar')
+    toast(err.message)
+   }
+  }finally{busy=false}
+ },thread?2100:['comunidade','perfil'].includes(page)?3000:15000)
 }
 async function render(keep=false){
  const n=++renderId,top=keep?scrollY:0
  clearInterval(timer);thread=null;release('chat');dialog.close()
- if(!me?.user){login();return}
- const lib=await readLibrary()
- fish=lib.fish;sources=lib.sources
- const data=await api('catalog')
- if(n!==renderId)return
- courses=mergeCatalog(lib.courses,data)
- if(n!==renderId)return
+ if(!me?.user){applyTheme();login();refreshEntry().catch(()=>{});return}
+ applyTheme(me.theme)
  ;[page,part,sub]=location.hash.slice(1).split('/')
  if(!sections.some(s=>s[0]===page))page='inicio'
  shell()
+ if(!badgeAt&&Number.isInteger(me.unread)){unread=me.unread;badgeAt=Date.now()}
+ paintBadge()
  const v=$('#view')
+ if(!keep)window.scrollTo(0,0)
+ const retry=err=>empty('Não foi possível carregar',esc(err.message),btn('reload','Tentar novamente'))
  try{
-  const peoplePromise=refreshPeople(n)
+  const wantsStudy=['cursos','especies','salvos','comparar'].includes(page)||(page==='perfil'&&part==='editar')
   if(page==='inicio'){
+   // A imagem principal e os atalhos já estão disponíveis enquanto chegam os dados.
    v.innerHTML=home()
-   const first=(await api('feed'))[0]
-   if(n===renderId)$('#latest').innerHTML=first?publication(first,true):welcome()
-  }else if(page==='cursos')v.innerHTML=academy()
-  else if(page==='especies')v.innerHTML=guide(fish.find(f=>f.id===part))
-  else if(page==='salvos')v.innerHTML=heading('Salvos')+'<div class="grid">'+gallery(fish.filter(f=>pref('fav',f.id)))+'</div>'
-  else if(page==='comparar'){v.innerHTML=comparator();compare()}
-  else if(page==='perfil'&&part==='editar')v.innerHTML=profile()
-  else if(page==='aquarios')v.innerHTML=tanks(await api('tanks'))
-  else if(page==='comunidade'||page==='perfil')await readSocial(n,v)
-  else if(page==='concursos'){const c=await api('contest',{key:part});if(n!==renderId)return;competition=c;v.innerHTML=contest()}
-  await peoplePromise
+   prepareStudy().then(()=>{
+    if(n===renderId)$('#continue').innerHTML=learnCard()
+   }).catch(()=>{})
+   api('feed',{single:true}).then(([first])=>{
+    if(n===renderId)$('#latest').innerHTML=first?publication(first,true):welcome()
+   }).catch(err=>{if(n===renderId)$('#latest').innerHTML=retry(err)})
+  }else{
+   if(!wantsStudy||Date.now()>=studyUntil)v.innerHTML='<p class="loading" role="status">Carregando…</p>'
+   if(wantsStudy){await prepareStudy();if(n!==renderId)return}
+   if(page==='cursos')v.innerHTML=academy()
+   else if(page==='especies')v.innerHTML=guide(fish.find(f=>f.id===part))
+   else if(page==='salvos')v.innerHTML=heading(copy('menu','salvos'))+'<div class="grid">'+gallery(fish.filter(f=>pref('fav',f.id)))+'</div>'
+   else if(page==='comparar'){v.innerHTML=comparator();compare()}
+   else if(page==='perfil'&&part==='editar')v.innerHTML=profile()
+   else if(page==='aquarios')v.innerHTML=tanks(await api('tanks'))
+   else if(page==='comunidade'||page==='perfil')await readSocial(n,v)
+   else if(page==='concursos'){const c=await api('contest',{key:part});if(n!==renderId)return;competition=c;v.innerHTML=contest()}
+   else if(page==='chat'){
+    if(part==='dm'){await refreshPeople(n);if(n!==renderId)return}
+    v.innerHTML=chat()
+    if(part!=='dm')refreshPeople(n).catch(err=>{if(n===renderId)toast(err.message)})
+    await refreshChat()
+   }
+  }
   if(n!==renderId)return
-  if(page==='chat'){v.innerHTML=chat();await refreshChat()}
-  if(n!==renderId)return
-  window.scrollTo(0,top)
-  let tick=0
-  timer=setInterval(async()=>{
-   if(n!==renderId||document.hidden)return
-   try{
-    if(thread)await refreshChat()
-    if(++tick%3===0)await refreshPeople(n)
-    if(n===renderId&&stories.length&&['comunidade','perfil'].includes(page)&&stories.some(s=>s.at+86400000<=Date.now())){
-     const now=Date.now()
-     stories=stories.filter(s=>s.at+86400000>now)
-     if($('.storyrow'))$('.storyrow').outerHTML=storyList()
-     if(viewer?.isStory&&viewer.list[viewer.index]?.at+86400000<=now)dialog.close()
-    }
-   }catch(err){if(n!==renderId)return;if(thread){clearInterval(timer);$('#messages').innerHTML='<p>Conversa indisponível.</p>'+btn('reload','Reconectar')}toast(err.message)}
-  },2100)
- }catch(err){if(n===renderId)v.innerHTML=empty('Não foi possível carregar',esc(err.message),btn('reload','Tentar novamente'))}
+  if(page!=='chat')refreshBadge().catch(()=>{})
+  if(keep)window.scrollTo(0,top)
+  scheduleUpdates(n)
+ }catch(err){if(n===renderId)v.innerHTML=retry(err)}
 }
+
 function go(hash){dialog.close();if(location.hash==='#'+hash)render();else location.hash=hash}
 window.addEventListener('storage',e=>{
  if(e.key==='aquabrasil.authChanged'||e.key===null){
@@ -493,12 +717,13 @@ async function interactions(el){
  case 'reload':await render(true);break
  case 'fav':{
   const on=!pref('fav',k);me=await api('save',{key:k,on})
-  if(page==='salvos')await render(true);else el.outerHTML=favButton(fish.find(f=>f.id===k))
+  if(page==='salvos')await render(true);else el.outerHTML=favButton({id:k})
   toast(on?'Espécie salva':'Espécie removida dos salvos');break}
  case 'newtank':tankModal();break
  case 'log':tankModal(i);break
   case 'newpost':postComposer((page==='comunidade'||page==='perfil')&&socialTab==='reel'?'reel':'post');break
  case 'publishAs':postComposer(k);break
+ case 'visual':await visualEditor(k);break
  case 'studio':studioForm(k);break
  case 'lookup':await refreshPeople(renderId);findPeople();break
  case 'follow':{
@@ -562,7 +787,7 @@ async function interactions(el){
  }
 }
 async function reloadPost(id,show=true){
- const p=(await api('feed',{...srcBody(),before:Number(id)+1})).find(p=>p.id===Number(id))
+ const p=(await api('feed',{...srcBody(),single:true,before:Number(id)+1})).find(p=>p.id===Number(id))
  if(!p||!['comunidade','perfil'].includes(page)){await render(true)}
  else{
   postList=postList.map(item=>item.id===p.id?p:item)
@@ -585,7 +810,7 @@ document.addEventListener('change',e=>{
  const id=e.target.id
  if(e.target.matches('.picker input[type=file]'))pick(e.target).catch(err=>toast(err.message))
  if(id==='format')formatPicker()
- if(id==='style'){localStorage.material=e.target.value;prefStyle()}
+ if(id==='style'){try{localStorage.material=e.target.value;prefStyle()}catch{document.documentElement.dataset.material=e.target.value}}
  if(id==='water')filterFish()
  if(id==='one'||id==='two')compare()
  if(id==='topic')$('#stream').innerHTML=stream()
@@ -601,7 +826,7 @@ document.addEventListener('input',e=>{
 document.addEventListener('submit',async e=>{
  e.preventDefault()
  const form=e.target,b=Object.fromEntries(new FormData(form)),submit=form.querySelector('button:not([type=button])')
- if(submit.disabled)return
+ if(form.id==="visualForm"||submit?.disabled)return
  submit.disabled=true
  try{
   if(form.getAttribute('id')==='phForm'){
@@ -628,8 +853,13 @@ document.addEventListener('submit',async e=>{
    await transfer('avatar',assets=>api('avatar',{assets}));me=await api('me');await render(true)
   }
   if(form.getAttribute('id')==='studio'){
-   const unit={course:part||'new',position:Number(sub)}
+   const unit={course:form.dataset.course,position:Number(form.dataset.position)}
+   if(b.mode==='material'){
+    b.original={}
+    for(const k of Object.keys(b))if(k.startsWith('original-')){b.original[k.slice(9)]=b[k];delete b[k]}
+   }
    const result=await transfer('aula',assets=>api('studio',{...b,...unit,assets}))
+   invalidateStudy()
    go('cursos/'+result.course+'/'+result.position)
   }
   if(form.getAttribute('id')==='finishLesson'){
@@ -667,10 +897,10 @@ const allow=photoTypes+','+videoTypes
 const communityTopics=[...topics,'Corais','Amazônico','Montagem','Equipamentos','Saúde e manejo','Aquapaisagismo','Invertebrados']
 let stories=[],publicUser=null,socialTab='feed',packs=[],viewer=null,viewerTimer=0
 const staged=new Map()
-const photoFor=u=>u.avatar?'<img alt="" class="avatar" src="'+privateURL('/media/'+esc(u.avatar))+'">':'<span class="avatar">'+esc(u.name.slice(0,1).toUpperCase())+'</span>'
+const photoFor=u=>u.avatar?'<img alt="" class="avatar" loading="lazy" decoding="async" src="'+privateURL('/media/'+esc(u.avatar))+'">':'<span class="avatar">'+esc(u.name.slice(0,1).toUpperCase())+'</span>'
 function mediaHtml(a,opts=''){
  const src=a.url||privateURL('/media/'+a.key)
- return a.mime.startsWith('video/')?'<video src="'+esc(src)+'" controls playsinline preload="metadata" '+opts+'></video>':'<img alt="Foto de aquarismo" src="'+esc(src)+'" loading="lazy">'
+ return a.mime.startsWith('video/')?'<video src="'+esc(src)+'" controls playsinline preload="none" '+opts+'></video>':'<img alt="Foto de aquarismo" decoding="async" src="'+esc(src)+'" loading="lazy">'
 }
 function attachments(list=[],cls=''){
  if(!list.length)return ''
@@ -690,6 +920,7 @@ function paintFiles(k){
  if(!panel||!s)return
  panel.querySelector('.previews').innerHTML=s.items.map((a,i)=>'<div>'+mediaHtml(a)+icon('unpick:'+k+':'+i,'Retirar anexo','x')+'</div>').join('')
  panel.querySelector('.pick').hidden=s.items.length>=s.max
+ if(k==='aula')panel.closest('form')?.dispatchEvent(new Event('attachments'))
 }
 function duration(file){
  return new Promise((resolve,reject)=>{
@@ -722,15 +953,7 @@ async function pick(input){
     if(k==='social'&&['story','reel'].includes(mode)&&seconds>(mode==='story'?60:90)+.05)throw Error(mode==='story'?'Stories aceitam até 60 segundos.':'Curtos aceitam até 90 segundos.')
    }else{
     if(file.size>14*1024**2)throw Error('Escolha uma foto de até 14 MB.')
-    const bitmap=await createImageBitmap(file),c=document.createElement('canvas')
-    const scale=Math.min(1,(k==='avatar'?1254:2560)/Math.max(bitmap.width,bitmap.height))
-    c.width=Math.max(1,Math.round(bitmap.width*scale));c.height=Math.max(1,Math.round(bitmap.height*scale))
-    const ctx=c.getContext('2d');ctx.imageSmoothingQuality='high';ctx.drawImage(bitmap,0,0,c.width,c.height);bitmap.close()
-    const encode=format=>new Promise(resolve=>c.toBlob(resolve,format,.96))
-    data=await encode(file.type)
-    if(data?.size>14*1024**2)data=await encode('image/webp')
-    if(data?.size>14*1024**2)throw Error('A foto preparada supera 14 MB. Escolha uma imagem menor.')
-    if(!data)throw Error('Erro ao preparar a imagem.')
+    data=await processPhoto(file,k)
    }
    if(staged.get(k)!==s)return
    s.items.push({file:data,mime:data.type,url:URL.createObjectURL(data)})
@@ -774,26 +997,47 @@ async function transfer(k,done){
  }catch(e){if(pending.length)api('discard',{keys:pending}).catch(()=>{});throw e}
  finally{panel.inert=false;status.textContent=''}
 }
-function studioForm(mode){
- const c=courses.find(c=>c.id===part),l=c?.lessons[Number(sub)]
+function studioForm(mode,course=part,index=sub){
+ const c=courses.find(c=>c.id===course),l=c?.lessons[Number(index)]
+ const raw=library.courses.find(c=>c.id===course)?.lessons[Number(index)]
+ const entry=studyEdits['lesson.'+course+'-'+index]||{}
+ const val=k=>esc(entry[k]||raw?.[k])
  const data=mode==='material'?l?.material:mode==='update'?l:null
  const creating=mode==='new'
- modal(`<h2>${creating?'Novo curso':mode==='material'?'Complementar aula':mode==='update'?'Editar aula':'Nova aula'}</h2>
- <p>${creating?'Publique a primeira aula do curso. Depois, adicione quantas quiser.':esc(c.title)+(mode==='material'?' · '+esc(l.title):'')}</p>
- <form id="studio">
+ modal(`<h2>${creating?'Novo curso':mode==='material'?'Editar aula e mídias':mode==='update'?'Editar aula':'Nova aula'}</h2>
+ <p>${creating?'Publique a primeira aula do curso. Depois, adicione quantas quiser.':c.title}</p>
+ <form id="studio" data-course="${esc(course||'new')}" data-position="${Number(index)}">
  <input type="hidden" name="mode" value="${mode}">
  ${creating?`<label>Nome do curso<input name="courseName" required maxlength="90" placeholder="Ex. Substratos para aquários"></label>
  <div class="row"><label>Nível<select name="level">${options(levels.slice(0,3))}</select></label><label>Capa<select name="art"><option value="mata">Plantado</option><option value="rio">Amazônico</option><option value="reef">Recife</option><option value="agua">Água</option><option value="disco">Disco</option><option value="cardume">Cardume</option></select></label></div>`:''}
- ${mode==='material'?'<small>O texto e o exercício originais continuam na aula. Para remover o complemento, retire os anexos e apague o texto adicional.</small>':'<label>Título da aula<input required name="title" maxlength="110" placeholder="Ex. Como escolher o substrato" value="'+esc(data?.title)+'"></label>'}
+ ${mode==='material'?`<label>Título da aula<input required name="original-title" maxlength="110" value="${val('title')}"></label>
+<label>Material escrito<textarea name="original-body" required rows="7" maxlength="30000">${val('body')}</textarea></label>
+<details class="questions"><summary>Atividade e perguntas</summary>
+<label>Atividade<textarea name="original-task" required maxlength="2500">${val('task')}</textarea></label>
+<label>Pergunta<textarea name="original-q" required maxlength="550">${val('q')}</textarea></label>
+${raw.options.map((o,i)=>'<label>Opção '+(i+1)+(o===raw.correct?' · correta':'')+'<input required maxlength="400" name="original-a'+i+'" value="'+esc(entry['a'+i]||o)+'"></label>').join('')}
+<label>Dica<textarea name="original-hint" required maxlength="850">${val('hint')}</textarea></label></details>`:'<label>Título da aula<input required name="title" maxlength="110" placeholder="Ex. Como escolher o substrato" value="'+esc(data?.title)+'"></label>'}
  <label>${mode==='material'?'Texto complementar':'Material escrito'}<textarea name="body" ${mode==='material'?'':'required'} rows="7" maxlength="30000" placeholder="Explique o tema e inclua as referências…">${esc(data?.body)}</textarea></label>
  ${picker('aula',10,allow,data?.assets)}
  <small>Até 10 anexos na ordem de seleção. Fotos JPG, PNG ou WebP até 14 MB e vídeos MP4 ou WebM até ${online?100:512} MB cada. Material disponível a todas as contas após a publicação.</small>
+ <details class="questions" id="lessonPreview"><summary>Prévia da aula</summary><article></article></details>
  <button class="primary">${creating?'Publicar curso':'Salvar e publicar'}</button></form>`,'editor')
  paintFiles('aula')
+ const form=$('#studio'),preview=$('#lessonPreview')
+ function drawLesson(){
+  if(!preview.open)return
+  const data=new FormData(form)
+  const body=data.get('original-body')||data.get('body')||''
+  const media=staged.get('aula')?.items||[]
+  preview.querySelector('article').innerHTML='<h3>'+esc(data.get('original-title')||data.get('title'))+'</h3><div class="attachments">'+media.map(item=>mediaHtml(item)).join('')+'</div>'+(data.has('original-body')?paragraphs(data.get('body')):'')+paragraphs(body)+(data.has('original-task')?'<h3>Na prática</h3>'+paragraphs(data.get('original-task'))+paragraphs(data.get('original-q')):'')
+ }
+ preview.ontoggle=()=>{if(preview.open)drawLesson();else preview.querySelector('article').replaceChildren()}
+ form.addEventListener('input',drawLesson)
+ form.addEventListener('attachments',drawLesson)
 }
 function mergeCatalog(base,extra){
  const result=base.map(c=>({...c,lessons:c.lessons.map((l,i)=>({...l,material:extra.materials.find(a=>a.unit===c.id+'-'+i)}))}))
- for(const row of extra.courses.reverse())result.unshift({id:'autor'+row.id,title:esc(row.title),level:row.level,art:row.art,tag:'Do autor',lessons:[],custom:true})
+ for(const row of [...extra.courses].reverse())result.unshift({id:'autor'+row.id,title:esc(row.title),level:row.level,art:row.art,tag:'Do autor',lessons:[],custom:true})
  for(const row of extra.units){
   const c=result.find(c=>c.id===row.course)
   if(c)c.lessons[row.position]={...row,custom:true,title:esc(row.title),q:'',links:[]}
@@ -803,7 +1047,7 @@ function mergeCatalog(base,extra){
 function paragraphs(v){return (v||'').split('\n').filter(Boolean).map(x=>'<p>'+esc(x)+'</p>').join('')}
 function material(l){
  const content=l.custom?l:l.material
- return (me.admin?btn('studio:'+(l.custom?'update':'material'),l.custom?'Editar aula e mídias':'Complementar com fotos e vídeos','edit','ghost editLesson'):'')+
+ return (me.admin?btn('studio:'+(l.custom?'update':'material'),'Editar aula e mídias','edit','ghost editLesson'):'')+
  (content?'<div class="lessonMedia">'+attachments(content.assets,'lessons')+paragraphs(content.body)+'</div>':'')
 }
 function customLesson(c,l,i,done){
@@ -832,7 +1076,7 @@ function storyList(){
  for(const s of stories)if(!cards.has(s.uid))cards.set(s.uid,s)
  return '<div class="storyrow">'+(page==='comunidade'||publicUser?.id===me.user.id?btn('publishAs:story',photoFor(me.user)+'<b>+</b><small>Criar story</small>','','storyicon own'):'')+
  [...cards.values()].map(s=>btn('watch:'+s.id,'<span class="ring">'+photoFor(s)+'</span><small>'+esc(s.uid===me.user.id?'Meu story':s.handle)+'</small>','','storyicon')).join('')+
- (page==='comunidade'&&!cards.size?'<div class="storyPrompt"><b>Stories</b><small>Fotos e vídeos de 24 horas de quem você segue.</small></div>':'')+'</div>'
+ (page==='comunidade'&&!cards.size?'<div class="storyPrompt"><b>Stories</b><small>'+copy('community','stories')+'</small></div>':'')+'</div>'
 }
 function profileTabs(base){
  return '<div class="seg">'+link(base,'Feed','home',socialTab==='feed'?'active':'')+link(base+'/curtos','Curtos','clip',socialTab==='reel'?'active':'')+'</div>'
@@ -855,8 +1099,8 @@ function peopleResults(q=''){
  return contacts.filter(u=>normalize(u.name+' '+u.handle).includes(normalize(q.replace(/^@/,'').trim()))).map(u=>link('perfil/'+u.id,profileLabel(u)+ic('arrow'),'','contact')).join('')||'<p>Nenhum perfil encontrado.</p>'
 }
 function socialHome(){
- return heading('Comunidade',btn('newpost','Publicar','plus','primary'))+
- '<div class="feedlayout"><section class="socialcol">'+btn('lookup','Buscar aquaristas por nome ou @usuário','search','lookup')+storyList()+
+ return heading(copy('community','title'),btn('newpost','Publicar','plus','primary'))+
+ '<div class="feedlayout"><section class="socialcol">'+btn('lookup',copy('community','search'),'search','lookup')+storyList()+
  '<div class="toolbar">'+profileTabs('comunidade')+btn('reload','Atualizar','','link')+'</div>'+
  '<div class="row feedsettings"><small>Só você e quem você segue</small><select id="topic" aria-label="Filtrar tema">'+options(['Todos os temas',...communityTopics])+'</select></div><div id="stream">'+stream()+'</div></section>'+
  '<aside class="pane rooms"><h2>Compartilhe</h2>'+btn('publishAs:story','Criar story','plus','line')+btn('publishAs:reel','Publicar vídeo curto','clip','line')+'<h3>Salas de conversa</h3>'+topics.map((t,i)=>link('chat/sala/'+i,t,'chat','line')).join('')+link('chat','Mensagens privadas','send','line')+
